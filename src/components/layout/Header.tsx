@@ -9,18 +9,17 @@ interface HeaderProps {
   onRefresh?: () => void;
   onExport?: () => void;
   title?: string;
+  onFilterChange?: (filters: { college: string; date: string }) => void;
 }
 
 export default function Header({
-  showFilters, onRefresh, onExport, title }: HeaderProps) {
+  showFilters, onRefresh, onExport, title, onFilterChange }: HeaderProps) {
   const { currentUser } = useAuthStore();
   const { hazards } = useSafetyStore();
   const { getLowStockChemicals } = useChemicalStore();
   const [now, setNow] = useState(new Date());
   const [selectedCollege, setSelectedCollege] = useState("全部学院");
-  const [selectedDate, setSelectedDate] = useState(
-    new Date().toISOString().slice(0, 10)
-  );
+  const [selectedDate, setSelectedDate] = useState("全部日期");
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
@@ -60,7 +59,11 @@ export default function Header({
             <Filter className="w-4 h-4 text-white/50" />
             <select
               value={selectedCollege}
-              onChange={(e) => setSelectedCollege(e.target.value)}
+              onChange={(e) => {
+                const college = e.target.value;
+                setSelectedCollege(college);
+                onFilterChange?.({ college, date: selectedDate });
+              }}
               className="input-field !py-1.5 !px-3 text-sm w-36"
             >
               <option>全部学院</option>
@@ -71,12 +74,21 @@ export default function Header({
           </div>
           <div className="flex items-center gap-2">
             <Calendar className="w-4 h-4 text-white/50" />
-            <input
-              type="date"
+            <select
               value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
+              onChange={(e) => {
+                const date = e.target.value;
+                setSelectedDate(date);
+                onFilterChange?.({ college: selectedCollege, date });
+              }}
               className="input-field !py-1.5 !px-3 text-sm"
-            />
+            >
+              <option>全部日期</option>
+              <option value={new Date().toISOString().slice(0, 10)}>今天</option>
+              <option value={new Date(Date.now() - 86400000).toISOString().slice(0, 10)}>昨天</option>
+              <option value={new Date(Date.now() - 86400000 * 7).toISOString().slice(0, 10)}>7天前</option>
+              <option value={new Date(Date.now() - 86400000 * 30).toISOString().slice(0, 10)}>30天前</option>
+            </select>
           </div>
           {onExport && (
             <button onClick={onExport} className="btn-secondary !py-1.5 !px-4 text-sm flex items-center gap-2">

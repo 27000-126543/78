@@ -36,12 +36,11 @@ export default function Labs() {
   const { currentUser } = useAuthStore();
   const {
     labs,
-    reservations,
     selectedType,
     setSelectedType,
     recommendLabs,
     createReservation,
-    getUserReservations,
+    getVisibleReservations,
     cancelReservation,
   } = useLabStore();
   const [search, setSearch] = useState("");
@@ -68,7 +67,7 @@ export default function Labs() {
         .sort((a, b) => (a.currentOccupancy / a.capacity) - (b.currentOccupancy / b.capacity))
     : [];
 
-  const myReservations = currentUser ? getUserReservations(currentUser.id) : [];
+  const myReservations = currentUser ? getVisibleReservations(currentUser) : [];
   const recommendations = selectedType !== "all" ? recommendLabs(selectedType, 3) : [];
 
   const handleReserve = () => {
@@ -79,20 +78,26 @@ export default function Labs() {
     const lab = labs.find((l) => l.id === selectedLab);
     if (!lab || hours <= 0) return;
     const totalCost = hours * lab.hourlyRate;
-    const reservation = createReservation({
-      userId: currentUser.id,
-      labId: selectedLab,
-      startTime: start.toISOString(),
-      endTime: end.toISOString(),
-      totalCost,
-      purpose: purpose || "科研实验",
-    });
-    setLastReservation({
-      qrCode: reservation.qrCode,
-      labName: lab.name,
-      cost: totalCost,
-      time: `${formatDateTime(start.toISOString())} - ${formatDateTime(end.toISOString())}`,
-    });
+    const reservation = createReservation(
+      {
+        userId: currentUser.id,
+        labId: selectedLab,
+        startTime: start.toISOString(),
+        endTime: end.toISOString(),
+        totalCost,
+        purpose: purpose || "科研实验",
+      },
+      lab.type,
+      currentUser.cleanRoomCertified ?? false
+    );
+    if (reservation.qrCode) {
+      setLastReservation({
+        qrCode: reservation.qrCode,
+        labName: lab.name,
+        cost: totalCost,
+        time: `${formatDateTime(start.toISOString())} - ${formatDateTime(end.toISOString())}`,
+      });
+    }
     setShowModal(false);
     setSelectedLab(null);
     setStartTime("");
@@ -306,12 +311,17 @@ export default function Labs() {
                       <td>
                         <span className={cn("tag",
                           r.status === "confirmed" ? "bg-success-500/20 text-success-400" :
-                          r.status === "pending" ? "bg-warning-500/20 text-warning-400" :
+                          r.status === "pending" || r.status === "pending_advisor" ? "bg-warning-500/20 text-warning-400" :
+                          r.status === "pending_training" ? "bg-amber-500/20 text-amber-400" :
+                          r.status === "rejected" ? "bg-danger-500/20 text-danger-400" :
                           r.status === "cancelled" ? "bg-white/10 text-white/40" :
                           "bg-white/10 text-white/60"
                         )}>
                           {r.status === "confirmed" ? "已确认" :
                            r.status === "pending" ? "待审核" :
+                           r.status === "pending_advisor" ? "待导师审批" :
+                           r.status === "pending_training" ? "待培训通过" :
+                           r.status === "rejected" ? "已拒绝" :
                            r.status === "cancelled" ? "已取消" : "已完成"}
                         </span>
                       </td>
@@ -333,7 +343,7 @@ export default function Labs() {
                               <CheckCircle className="w-3 h-3" /> 二维码
                             </button>
                           )}
-                          {(r.status === "confirmed" || r.status === "pending") && (
+                          {(r.status === "confirmed" || r.status === "pending" || r.status === "pending_advisor" || r.status === "pending_training") && (
                             <button
                               onClick={() => cancelReservation(r.id)}
                               className="tag bg-danger-500/20 text-danger-400 cursor-pointer hover:bg-danger-500/30"

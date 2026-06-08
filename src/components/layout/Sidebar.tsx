@@ -46,7 +46,7 @@ const navItems: NavItem[] = [
     icon: FlaskRound,
     label: "危化品管理",
     path: "/chemicals",
-    roles: ["student", "advisor", "labAdmin", "safetyOfficer", "dean"],
+    roles: ["advisor", "labAdmin", "dean"],
   },
   {
     icon: ShieldAlert,
@@ -76,7 +76,7 @@ const navItems: NavItem[] = [
     icon: Settings,
     label: "规则配置",
     path: "/admin/rules",
-    roles: ["dean", "labAdmin"],
+    roles: ["dean"],
   },
 ];
 

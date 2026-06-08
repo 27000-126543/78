@@ -40,7 +40,7 @@ const levelOptions: { value: SecurityLevel; label: string; color: string; icon: 
 
 export default function DataPage() {
   const { currentUser } = useAuthStore();
-  const { experimentData, canAccessData, uploadData, getUserProjects } = useDataStore();
+  const { canAccessData, uploadData, getUserProjects, getVisibleExperimentData } = useDataStore();
   const { equipments } = useEquipmentStore();
   const [search, setSearch] = useState("");
   const [showUpload, setShowUpload] = useState(false);
@@ -53,12 +53,8 @@ export default function DataPage() {
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   const myProjects = currentUser ? getUserProjects(currentUser.id, currentUser.role) : [];
-  const isDean = currentUser?.role === "dean";
 
-  const visibleData = experimentData.filter((d) => {
-    if (isDean) return true;
-    if (!currentUser) return false;
-    if (!canAccessData(d.id, currentUser.id)) return false;
+  const visibleData = (currentUser ? getVisibleExperimentData(currentUser) : []).filter((d) => {
     if (search && !d.title.includes(search) && !d.fileName.includes(search)) return false;
     return true;
   });

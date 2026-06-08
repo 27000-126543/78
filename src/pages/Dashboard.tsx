@@ -102,19 +102,22 @@ const COLORS = ["#00D4AA", "#00B08E", "#1AB491", "#4DC4A9", "#80D4C1"];
 export default function Dashboard() {
   const [stats, setStats] = useState<DashboardStats>(() => generateDashboardStats());
   const [tick, setTick] = useState(0);
+  const [college, setCollege] = useState("全部学院");
+  const [date, setDate] = useState("全部日期");
 
   useEffect(() => {
     const interval = setInterval(() => {
-      setStats(generateDashboardStats());
+      setStats(generateDashboardStats(college, date));
       setTick((t) => t + 1);
     }, 5000);
     return () => clearInterval(interval);
-  }, []);
+  }, [college, date]);
 
   const handleExport = () => {
     const report = {
       generatedAt: new Date().toISOString(),
       title: "月度实验效能分析报告",
+      filters: { college, date },
       stats,
     };
     downloadReport(report, `实验效能报告_${new Date().toISOString().slice(0, 10)}.json`);
@@ -124,7 +127,13 @@ export default function Dashboard() {
     <div className="flex flex-col min-h-screen">
       <Header
         showFilters
-        onRefresh={() => { setStats(generateDashboardStats()); setTick((t) => t + 1); }}
+        onFilterChange={(filters) => {
+          setCollege(filters.college);
+          setDate(filters.date);
+          setStats(generateDashboardStats(filters.college, filters.date));
+          setTick((t) => t + 1);
+        }}
+        onRefresh={() => { setStats(generateDashboardStats(college, date)); setTick((t) => t + 1); }}
         onExport={handleExport}
       />
       <main className="flex-1 p-6 space-y-6 overflow-auto">

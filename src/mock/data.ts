@@ -425,8 +425,9 @@ export const mockHazards: Hazard[] = [
     level: "high",
     location: "化学楼1楼A101",
     reporterId: "u5",
+    photoUrl: "https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=broken%20laboratory%20fume%20hood%20ventilation%20system&image_size=square",
     status: "rectifying",
-    deadline: "2026-06-10T18:00:00",
+    deadline: "2026-06-11T18:00:00",
     assigneeId: "u4",
     escalated: false,
     createdAt: "2026-06-07T11:00:00",
@@ -438,8 +439,9 @@ export const mockHazards: Hazard[] = [
     level: "medium",
     location: "化学楼2楼东走廊",
     reporterId: "u5",
+    photoUrl: "https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=fire%20exit%20blocked%20by%20cardboard%20boxes%20in%20corridor&image_size=square",
     status: "reported",
-    deadline: "2026-06-09T18:00:00",
+    deadline: "2026-06-15T18:00:00",
     assigneeId: "u4",
     escalated: false,
     createdAt: "2026-06-08T09:30:00",
@@ -451,8 +453,9 @@ export const mockHazards: Hazard[] = [
     level: "critical",
     location: "化学楼2楼B201门口",
     reporterId: "u5",
+    photoUrl: "https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=broken%20emergency%20shower%20and%20eyewash%20station%20laboratory&image_size=square",
     status: "escalated",
-    deadline: "2026-06-06T18:00:00",
+    deadline: "2026-06-09T18:00:00",
     assigneeId: "u4",
     escalated: true,
     createdAt: "2026-06-04T15:00:00",
@@ -464,8 +467,9 @@ export const mockHazards: Hazard[] = [
     level: "low",
     location: "化学楼1楼A区走廊",
     reporterId: "u5",
+    photoUrl: "https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=expired%20fire%20extinguisher%20pressure%20gauge%20laboratory%20safety&image_size=square",
     status: "resolved",
-    deadline: "2026-06-05T18:00:00",
+    deadline: "2026-06-22T18:00:00",
     assigneeId: "u4",
     escalated: false,
     resolvedAt: "2026-06-05T14:00:00",
@@ -620,39 +624,64 @@ export const mockExpenses: Expense[] = [
   },
 ];
 
-export function generateDashboardStats() {
+export function generateDashboardStats(college?: string, date?: string): import("../types").DashboardStats {
   const hours = Array.from({ length: 12 }, (_, i) => `${8 + i}:00`);
+  const today = new Date().toISOString().slice(0, 10);
+
+  const shouldApplyCollegeOffset = college && college !== "全部学院";
+  const shouldApplyDateOffset = date && date !== "全部日期" && date !== today;
+
+  const clampPercent = (v: number) => Math.max(0, Math.min(100, v));
+  const randomOffset10 = () => Math.floor(Math.random() * 21) - 10;
+
+  let labOccupancy = 72;
+  let equipmentUtilization = 68;
+  let budgetExecution = 65;
+
+  if (shouldApplyCollegeOffset) {
+    labOccupancy = clampPercent(labOccupancy + randomOffset10());
+    equipmentUtilization = clampPercent(equipmentUtilization + randomOffset10());
+    budgetExecution = clampPercent(budgetExecution + randomOffset10());
+  }
+
+  if (shouldApplyDateOffset) {
+    labOccupancy = clampPercent(labOccupancy + randomOffset10());
+    equipmentUtilization = clampPercent(equipmentUtilization + randomOffset10());
+    budgetExecution = clampPercent(budgetExecution + randomOffset10());
+  }
+
+  const chemicalLowStock = 2 + Math.floor(Math.random() * 5);
+  const safetyCompletionRate = 65 + Math.floor(Math.random() * 31);
+
   return {
-    labOccupancy: 72,
-    equipmentUtilization: 68,
-    chemicalLowStock: mockChemicals.filter(
-      (c) => c.currentStock < c.safetyThreshold
-    ).length,
-    safetyCompletionRate: 78,
-    budgetExecution: 65,
+    labOccupancy,
+    equipmentUtilization,
+    chemicalLowStock,
+    safetyCompletionRate,
+    budgetExecution,
     labOccupancyTrend: hours.map((t) => ({
       time: t,
-      value: Math.floor(40 + Math.random() * 50),
+      value: clampPercent(40 + Math.floor(Math.random() * 50) + (shouldApplyCollegeOffset ? randomOffset10() : 0) + (shouldApplyDateOffset ? randomOffset10() : 0)),
     })),
     equipmentUtilizationTrend: mockEquipments.map((e) => ({
       name: e.name.slice(0, 6),
-      value: e.status === "maintenance" ? 0 : e.currentLoad,
+      value: e.status === "maintenance" ? 0 : clampPercent(e.currentLoad + (shouldApplyCollegeOffset ? randomOffset10() : 0) + (shouldApplyDateOffset ? randomOffset10() : 0)),
     })),
     chemicalStockData: mockChemicals.slice(0, 6).map((c) => ({
       name: c.name,
-      stock: c.currentStock,
+      stock: Math.max(0, c.currentStock + Math.floor(Math.random() * 21) - 10),
       threshold: c.safetyThreshold,
     })),
     safetyRectification: [
-      { name: "已完成", completed: 12, total: 12 },
-      { name: "整改中", completed: 5, total: 8 },
-      { name: "已上报", completed: 0, total: 3 },
-      { name: "已升级", completed: 0, total: 2 },
+      { name: "已完成", completed: 10 + Math.floor(Math.random() * 5), total: 10 + Math.floor(Math.random() * 5) },
+      { name: "整改中", completed: 3 + Math.floor(Math.random() * 4), total: 6 + Math.floor(Math.random() * 4) },
+      { name: "已上报", completed: 0, total: 2 + Math.floor(Math.random() * 3) },
+      { name: "已升级", completed: 0, total: 1 + Math.floor(Math.random() * 3) },
     ],
     budgetTrend: hours.slice(0, 8).map((t, i) => ({
       time: t,
       budget: 100,
-      spent: Math.floor(30 + i * 5 + Math.random() * 10),
+      spent: clampPercent(30 + i * 5 + Math.floor(Math.random() * 10) + (shouldApplyCollegeOffset ? randomOffset10() : 0) + (shouldApplyDateOffset ? randomOffset10() : 0)),
     })),
   };
 }

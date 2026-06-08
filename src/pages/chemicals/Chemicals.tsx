@@ -20,9 +20,9 @@ export default function Chemicals() {
   const { currentUser } = useAuthStore();
   const {
     chemicals,
-    records,
     purchaseRequests,
     getLowStockChemicals,
+    getVisibleRecords,
     stockIn,
     stockOut,
     createPurchaseRequest,
@@ -40,6 +40,7 @@ export default function Chemicals() {
 
   const lowStock = getLowStockChemicals();
   const myProjects = currentUser ? getUserProjects(currentUser.id, currentUser.role) : [];
+  const visibleRecords = currentUser ? getVisibleRecords(currentUser) : [];
 
   const resetForm = () => {
     setFormQty("");
@@ -235,7 +236,7 @@ export default function Chemicals() {
                 </tr>
               </thead>
               <tbody>
-                {[...records].reverse().map((r) => {
+                {[...visibleRecords].reverse().map((r) => {
                   const chem = chemicals.find((c) => c.id === r.chemicalId);
                   const proj = useDataStore.getState().getProjectById(r.projectId || "");
                   return (
@@ -310,13 +311,13 @@ export default function Chemicals() {
                   {(canApproveAdvisor || canApproveDirector) && (
                     <div className="flex gap-2 mt-4 justify-end">
                       <button
-                        onClick={() => rejectPurchase(pr.id, canApproveAdvisor ? "advisor" : "labAdmin", "不符合要求")}
+                        onClick={() => rejectPurchase(pr.id, canApproveAdvisor ? "advisor" : "director", "不符合要求")}
                         className="btn-danger !py-2 !px-4 text-sm"
                       >
                         驳回
                       </button>
                       <button
-                        onClick={() => approvePurchase(pr.id, canApproveAdvisor ? "advisor" : "labAdmin")}
+                        onClick={() => approvePurchase(pr.id, canApproveAdvisor ? "advisor" : "director")}
                         className="btn-primary !py-2 !px-4 text-sm"
                       >
                         通过

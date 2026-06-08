@@ -1,12 +1,13 @@
 import { create } from "zustand";
-import type { Equipment, EquipmentUsage } from "../types";
-import { mockEquipments, mockEquipmentUsages } from "../mock/data";
+import type { Equipment, EquipmentUsage, User } from "../types";
+import { mockEquipments, mockEquipmentUsages, mockUsers } from "../mock/data";
 
 interface EquipmentState {
   equipments: Equipment[];
   usages: EquipmentUsage[];
   getEquipmentById: (id: string) => Equipment | undefined;
   getUserUsages: (userId: string) => EquipmentUsage[];
+  getVisibleUsages: (user: User) => EquipmentUsage[];
   scheduleUsage: (
     equipmentId: string,
     userId: string,
@@ -24,6 +25,21 @@ export const useEquipmentStore = create<EquipmentState>((set, get) => ({
   usages: mockEquipmentUsages,
   getEquipmentById: (id) => get().equipments.find((e) => e.id === id),
   getUserUsages: (userId) => get().usages.filter((u) => u.userId === userId),
+  getVisibleUsages: (user) => {
+    const { usages } = get();
+    if (user.role === "student") {
+      return usages.filter((u) => u.userId === user.id);
+    }
+    if (user.role === "advisor") {
+      const studentIds = mockUsers
+        .filter((u) => u.advisorId === user.id)
+        .map((u) => u.id);
+      return usages.filter(
+        (u) => u.userId === user.id || studentIds.includes(u.userId)
+      );
+    }
+    return usages;
+  },
   scheduleUsage: (equipmentId, userId, start, end) => {
     const id = `eu${Date.now()}`;
     const newUsage: EquipmentUsage = {

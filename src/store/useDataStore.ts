@@ -1,6 +1,6 @@
 import { create } from "zustand";
-import type { ExperimentData, Project, Expense, SecurityLevel, ExpenseStatus } from "../types";
-import { mockExperimentData, mockProjects, mockExpenses } from "../mock/data";
+import type { ExperimentData, Project, Expense, SecurityLevel, ExpenseStatus, User } from "../types";
+import { mockExperimentData, mockProjects, mockExpenses, mockUsers } from "../mock/data";
 
 interface DataState {
   experimentData: ExperimentData[];
@@ -10,6 +10,7 @@ interface DataState {
     data: Omit<ExperimentData, "id" | "uploadedAt">
   ) => ExperimentData;
   canAccessData: (dataId: string, userId: string) => boolean;
+  getVisibleExperimentData: (user: User) => ExperimentData[];
   getProjectById: (id: string) => Project | undefined;
   getUserProjects: (userId: string, role: string) => Project[];
   createExpense: (
@@ -42,6 +43,33 @@ export const useDataStore = create<DataState>((set, get) => ({
     if (d.authorizedUsers.includes(userId)) return true;
     if (d.securityLevel === "secret") return false;
     return d.securityLevel === "internal";
+  },
+  getVisibleExperimentData: (user) => {
+    const { experimentData, projects } = get();
+    if (user.role === "dean" || user.role === "safetyOfficer") {
+      return experimentData;
+    }
+    if (user.role === "student") {
+      return experimentData.filter(
+        (d) =>
+          d.uploaderId === user.id || d.authorizedUsers.includes(user.id)
+      );
+    }
+    if (user.role === "advisor") {
+      const studentIds = mockUsers
+        .filter((u) => u.advisorId === user.id)
+        .map((u) => u.id);
+      const advisorProjectIds = projects
+        .filter((p) => p.advisorId === user.id)
+        .map((p) => p.id);
+      return experimentData.filter(
+        (d) =>
+          d.uploaderId === user.id ||
+          studentIds.includes(d.uploaderId) ||
+          (d.projectId && advisorProjectIds.includes(d.projectId))
+      );
+    }
+    return experimentData;
   },
   getProjectById: (id) => get().projects.find((p) => p.id === id),
   getUserProjects: (userId, role) => {

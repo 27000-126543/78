@@ -38,8 +38,7 @@ export default function Equipment() {
   const { currentUser } = useAuthStore();
   const {
     equipments,
-    usages,
-    getUserUsages,
+    getVisibleUsages,
     scheduleUsage,
     startUsage,
     endUsage,
@@ -50,7 +49,7 @@ export default function Equipment() {
   const [showScan, setShowScan] = useState<string | null>(null);
   const [selectedSlot, setSelectedSlot] = useState("");
 
-  const myUsages = currentUser ? getUserUsages(currentUser.id) : [];
+  const myUsages = currentUser ? getVisibleUsages(currentUser) : [];
   const activeUsages = myUsages.filter((u) => u.status === "active" || u.status === "scheduled");
 
   const handleSchedule = () => {

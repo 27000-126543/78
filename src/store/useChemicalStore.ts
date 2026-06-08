@@ -3,12 +3,15 @@ import type {
   Chemical,
   ChemicalRecord,
   PurchaseRequest,
+  User,
 } from "../types";
 import {
   mockChemicals,
   mockChemicalRecords,
   mockPurchaseRequests,
+  mockUsers,
 } from "../mock/data";
+import { useAuthStore } from "./useAuthStore";
 
 interface ChemicalState {
   chemicals: Chemical[];
@@ -16,6 +19,7 @@ interface ChemicalState {
   purchaseRequests: PurchaseRequest[];
   getChemicalById: (id: string) => Chemical | undefined;
   getLowStockChemicals: () => Chemical[];
+  getVisibleRecords: (user: User) => ChemicalRecord[];
   stockIn: (
     chemicalId: string,
     quantity: number,
@@ -36,13 +40,15 @@ interface ChemicalState {
   ) => PurchaseRequest;
   approvePurchase: (
     requestId: string,
-    approverRole: "advisor" | "labAdmin"
+    approverRole: "advisor" | "director"
   ) => void;
   rejectPurchase: (
     requestId: string,
-    approverRole: "advisor" | "labAdmin",
+    approverRole: "advisor" | "director",
     reason: string
   ) => void;
+  getPendingAdvisorPurchase: (advisorId: string) => PurchaseRequest[];
+  getPendingDirectorPurchase: () => PurchaseRequest[];
 }
 
 export const useChemicalStore = create<ChemicalState>((set, get) => ({
@@ -52,6 +58,21 @@ export const useChemicalStore = create<ChemicalState>((set, get) => ({
   getChemicalById: (id) => get().chemicals.find((c) => c.id === id),
   getLowStockChemicals: () =>
     get().chemicals.filter((c) => c.currentStock < c.safetyThreshold),
+  getVisibleRecords: (user) => {
+    const { records } = get();
+    if (user.role === "student") {
+      return records.filter((r) => r.userId === user.id);
+    }
+    if (user.role === "advisor") {
+      const studentIds = mockUsers
+        .filter((u) => u.advisorId === user.id)
+        .map((u) => u.id);
+      return records.filter(
+        (r) => r.userId === user.id || studentIds.includes(r.userId)
+      );
+    }
+    return records;
+  },
   stockIn: (chemicalId, quantity, userId, remark) => {
     const recordId = `cr${Date.now()}`;
     set((state) => ({
@@ -80,11 +101,10 @@ export const useChemicalStore = create<ChemicalState>((set, get) => ({
     if (chem.currentStock < quantity)
       return { success: false, message: "库存不足" };
     const recordId = `cr${Date.now()}`;
+    const newStock = chem.currentStock - quantity;
     set((state) => ({
       chemicals: state.chemicals.map((c) =>
-        c.id === chemicalId
-          ? { ...c, currentStock: c.currentStock - quantity }
-          : c
+        c.id === chemicalId ? { ...c, currentStock: newStock } : c
       ),
       records: [
         ...state.records,
@@ -100,6 +120,20 @@ export const useChemicalStore = create<ChemicalState>((set, get) => ({
         },
       ],
     }));
+    if (newStock < chem.safetyThreshold) {
+      const existingPending = get().purchaseRequests.find(
+        (r) =>
+          r.chemicalId === chemicalId &&
+          (r.status === "pending_advisor" || r.status === "pending_director")
+      );
+      if (!existingPending) {
+        get().createPurchaseRequest(
+          chemicalId,
+          chem.safetyThreshold * 2,
+          userId
+        );
+      }
+    }
     return { success: true };
   },
   createPurchaseRequest: (chemicalId, quantity, proposerId) => {
@@ -155,5 +189,17 @@ export const useChemicalStore = create<ChemicalState>((set, get) => ({
           : r
       ),
     }));
+  },
+  getPendingAdvisorPurchase: (advisorId) => {
+    const { users } = useAuthStore.getState();
+    const studentIds = users
+      .filter((u) => u.advisorId === advisorId)
+      .map((u) => u.id);
+    return get().purchaseRequests.filter(
+      (r) => r.status === "pending_advisor" && studentIds.includes(r.proposerId)
+    );
+  },
+  getPendingDirectorPurchase: () => {
+    return get().purchaseRequests.filter((r) => r.status === "pending_director");
   },
 }));

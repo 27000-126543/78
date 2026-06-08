@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Lab, Reservation, LabType } from "../types";
+import type { Lab, Reservation, LabType, User } from "../types";
 import { mockLabs, mockReservations, mockUsers } from "../mock/data";
 
 function generateQrCode(labId: string, startTime: string, userId: string): string {
@@ -13,6 +13,7 @@ interface LabState {
   getLabsByType: (type: LabType | "all") => Lab[];
   getLabById: (id: string) => Lab | undefined;
   getUserReservations: (userId: string) => Reservation[];
+  getVisibleReservations: (user: User) => Reservation[];
   createReservation: (
     data: Omit<Reservation, "id" | "qrCode" | "createdAt" | "status">,
     labType: LabType,
@@ -36,6 +37,27 @@ export const useLabStore = create<LabState>((set, get) => ({
   getLabById: (id) => get().labs.find((l) => l.id === id),
   getUserReservations: (userId) =>
     get().reservations.filter((r) => r.userId === userId),
+  getVisibleReservations: (user) => {
+    const { reservations, labs } = get();
+    if (user.role === "student") {
+      return reservations.filter((r) => r.userId === user.id);
+    }
+    if (user.role === "advisor") {
+      const studentIds = mockUsers
+        .filter((u) => u.advisorId === user.id)
+        .map((u) => u.id);
+      return reservations.filter(
+        (r) => r.userId === user.id || studentIds.includes(r.userId)
+      );
+    }
+    if (user.role === "labAdmin") {
+      const collegeLabs = labs
+        .filter((l) => l.college === user.college)
+        .map((l) => l.id);
+      return reservations.filter((r) => collegeLabs.includes(r.labId));
+    }
+    return reservations;
+  },
   createReservation: (data, labType, userCleanCert) => {
     const id = `r${Date.now()}`;
     let status: Reservation["status"];

@@ -1,11 +1,9 @@
 import { useState } from "react";
 import {
   ShieldAlert,
-  Camera,
   CheckCircle,
   AlertTriangle,
   AlertOctagon,
-  XCircle,
   MapPin,
   Clock,
   ScanLine,
@@ -26,6 +24,13 @@ import {
   formatDateTime,
   getCountdown,
 } from "../../utils/helpers";
+
+const presetPhotos = [
+  { name: "设备故障", url: "https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=broken%20laboratory%20equipment%20malfunction&image_size=square" },
+  { name: "消防隐患", url: "https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=fire%20safety%20hazard%20blocked%20exit&image_size=square" },
+  { name: "化学品泄漏", url: "https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=chemical%20spill%20laboratory%20floor&image_size=square" },
+  { name: "电气问题", url: "https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=electrical%20wiring%20hazard%20laboratory&image_size=square" },
+];
 
 const levelOptions: { value: HazardLevel; label: string; color: string }[] = [
   { value: "low", label: "低危", color: "bg-success-500/20 text-success-400 border-success-500/30" },
@@ -75,10 +80,12 @@ export default function Safety() {
   const [tab, setTab] = useState<"hazards" | "inspection">("hazards");
   const [showReport, setShowReport] = useState(false);
   const [showResolve, setShowResolve] = useState<string | null>(null);
+  const [showPhoto, setShowPhoto] = useState<string | null>(null);
   const [formTitle, setFormTitle] = useState("");
   const [formDesc, setFormDesc] = useState("");
   const [formLevel, setFormLevel] = useState<HazardLevel>("medium");
   const [formLocation, setFormLocation] = useState("");
+  const [formPhotoUrl, setFormPhotoUrl] = useState("");
   const [formResolution, setFormResolution] = useState("");
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
@@ -94,10 +101,11 @@ export default function Safety() {
       reporterId: currentUser.id,
       deadline: new Date(Date.now() + 3 * 86400000).toISOString(),
       assigneeId: "u4",
+      photoUrl: formPhotoUrl || undefined,
     });
     setMessage({ type: "success", text: "隐患已上报" });
     setShowReport(false);
-    setFormTitle(""); setFormDesc(""); setFormLevel("medium"); setFormLocation("");
+    setFormTitle(""); setFormDesc(""); setFormLevel("medium"); setFormLocation(""); setFormPhotoUrl("");
     setTimeout(() => setMessage(null), 2500);
   };
 
@@ -212,6 +220,14 @@ export default function Safety() {
                             )}
                           </div>
                           <p className="text-sm text-white/60 mb-2">{h.description}</p>
+                          {h.photoUrl && (
+                            <img
+                              src={h.photoUrl}
+                              alt="现场照片"
+                              onClick={() => setShowPhoto(h.photoUrl!)}
+                              className="max-w-40 rounded-lg cursor-pointer hover:opacity-80 transition-opacity mb-2"
+                            />
+                          )}
                           <div className="flex flex-wrap gap-4 text-xs text-white/40">
                             <span className="flex items-center gap-1"><MapPin className="w-3 h-3" />{h.location}</span>
                             <span className="flex items-center gap-1"><Clock className="w-3 h-3" />上报于 {formatDateTime(h.createdAt)}</span>
@@ -425,9 +441,30 @@ export default function Safety() {
               </div>
               <div>
                 <label className="label-text">现场照片（模拟）</label>
-                <div className="border-2 border-dashed border-white/10 rounded-xl p-8 text-center hover:border-primary-500/30 cursor-pointer transition-all">
-                  <Camera className="w-10 h-10 text-white/30 mx-auto mb-2" />
-                  <p className="text-sm text-white/40">点击上传或拍照</p>
+                {!formPhotoUrl && (
+                  <p className="text-sm text-warning-400 mb-2">请选择现场照片</p>
+                )}
+                <div className="grid grid-cols-4 gap-3">
+                  {presetPhotos.map((photo) => (
+                    <button
+                      key={photo.url}
+                      onClick={() => setFormPhotoUrl(photo.url)}
+                      className={cn(
+                        "relative rounded-xl overflow-hidden border-2 transition-all aspect-square",
+                        formPhotoUrl === photo.url
+                          ? "border-primary-500 ring-2 ring-primary-500/30"
+                          : "border-white/10 hover:border-primary-500/30"
+                      )}
+                    >
+                      <img src={photo.url} alt={photo.name} className="w-full h-full object-cover" />
+                      <div className={cn(
+                        "absolute bottom-0 left-0 right-0 text-xs py-1 text-center",
+                        formPhotoUrl === photo.url ? "bg-primary-500 text-white" : "bg-black/50 text-white/80"
+                      )}>
+                        {photo.name}
+                      </div>
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
@@ -467,6 +504,24 @@ export default function Safety() {
                 确认完成
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {showPhoto && (
+        <div className="modal-backdrop" onClick={() => setShowPhoto(null)}>
+          <div className="relative max-w-3xl max-h-[80vh]" onClick={(e) => e.stopPropagation()}>
+            <button
+              onClick={() => setShowPhoto(null)}
+              className="absolute -top-4 -right-4 w-10 h-10 rounded-full bg-white/10 backdrop-blur flex items-center justify-center text-white hover:bg-white/20 transition-colors z-10"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={showPhoto}
+              alt="现场照片"
+              className="rounded-2xl max-w-full max-h-[80vh] object-contain"
+            />
           </div>
         </div>
       )}
