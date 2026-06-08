@@ -17,13 +17,15 @@ import {
 import Header from "../../components/layout/Header";
 import { useLabStore } from "../../store/useLabStore";
 import { useAuthStore } from "../../store/useAuthStore";
-import type { LabType } from "../../types";
+import type { LabType, Reservation } from "../../types";
+import { mockUsers } from "../../mock/data";
 import {
   cn,
   labTypeLabel,
   labTypeColor,
   formatDateTime,
   formatMoney,
+  formatDate,
 } from "../../utils/helpers";
 
 const labTypes: { value: LabType | "all"; label: string; color: string }[] = [
@@ -32,6 +34,21 @@ const labTypes: { value: LabType | "all"; label: string; color: string }[] = [
   { value: "precision", label: "精密实验室", color: "bg-primary-500/20 text-primary-400" },
   { value: "clean", label: "洁净实验室", color: "bg-emerald-500/20 text-emerald-400" },
 ];
+
+function getNext7Days(): { date: Date; dateStr: string; label: string }[] {
+  const days: { date: Date; dateStr: string; label: string }[] = [];
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(today);
+    d.setDate(today.getDate() + i);
+    const dateStr = formatDate(d.toISOString());
+    const weekday = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][d.getDay()];
+    const label = i === 0 ? "今天" : i === 1 ? "明天" : `${d.getMonth() + 1}/${d.getDate()} ${weekday}`;
+    days.push({ date: d, dateStr, label });
+  }
+  return days;
+}
 
 export default function Labs() {
   const navigate = useNavigate();
@@ -48,14 +65,20 @@ export default function Labs() {
     rejectReservation,
     confirmTrainingPassed,
     getPendingAdvisorReservations,
+    getPendingTrainingReservations,
+    getProcessedReservations,
+    checkConflict,
+    getOccupiedSlots,
+    reservations,
   } = useLabStore();
   const [search, setSearch] = useState("");
-  const [tab, setTab] = useState<"browse" | "my" | "approval">("browse");
+  const [tab, setTab] = useState<"browse" | "my" | "approval" | "training" | "processed">("browse");
   const [showModal, setShowModal] = useState(false);
   const [selectedLab, setSelectedLab] = useState<string | null>(null);
   const [startTime, setStartTime] = useState("");
   const [endTime, setEndTime] = useState("");
   const [purpose, setPurpose] = useState("");
+  const [conflictError, setConflictError] = useState<string | null>(null);
   const [lastReservation, setLastReservation] = useState<{
     qrCode: string;
     labName: string;
@@ -86,6 +109,14 @@ export default function Labs() {
   const pendingAdvisorReservations = currentUser && currentUser.role === "advisor"
     ? getPendingAdvisorReservations(currentUser.id)
     : [];
+  const pendingTrainingReservations = currentUser &&
+    (currentUser.role === "labAdmin" || currentUser.role === "safetyOfficer" || currentUser.role === "dean")
+    ? getPendingTrainingReservations()
+    : [];
+  const processedReservations = currentUser &&
+    (currentUser.role === "advisor" || currentUser.role === "labAdmin" || currentUser.role === "safetyOfficer" || currentUser.role === "dean")
+    ? getProcessedReservations(currentUser.id, currentUser.role)
+    : [];
   const recommendations = selectedType !== "all" ? recommendLabs(selectedType, 3) : [];
 
   const handleReserve = () => {
@@ -95,8 +126,17 @@ export default function Labs() {
     const hours = (end.getTime() - start.getTime()) / 3600000;
     const lab = labs.find((l) => l.id === selectedLab);
     if (!lab || hours <= 0) return;
+
+    const conflict = checkConflict(selectedLab, start.toISOString(), end.toISOString());
+    if (conflict.conflict && conflict.reservation) {
+      const conflictLab = labs.find((l) => l.id === conflict.reservation!.labId);
+      setConflictError(`时段冲突：与 ${conflictLab?.name || ""} 实验室 ${formatDateTime(conflict.reservation.startTime)} - ${formatDateTime(conflict.reservation.endTime)} 的预约重叠`);
+      return;
+    }
+    setConflictError(null);
+
     const totalCost = hours * lab.hourlyRate;
-    const reservation = createReservation(
+    const result = createReservation(
       {
         userId: currentUser.id,
         labId: selectedLab,
@@ -108,11 +148,11 @@ export default function Labs() {
       lab.type,
       currentUser.cleanRoomCertified ?? false
     );
-    if (reservation.qrCode) {
+    if (result.success && result.reservation && result.reservation.qrCode) {
       setLastReservation({
-        qrCode: reservation.qrCode,
+        qrCode: result.reservation.qrCode,
         labName: lab.name,
-        cost: reservation.status === "confirmed" ? totalCost : undefined,
+        cost: result.reservation.status === "confirmed" ? totalCost : undefined,
         time: `${formatDateTime(start.toISOString())} - ${formatDateTime(end.toISOString())}`,
       });
     }
@@ -121,16 +161,18 @@ export default function Labs() {
     setStartTime("");
     setEndTime("");
     setPurpose("");
+    setConflictError(null);
   };
 
   const handleApprove = (id: string) => {
-    approveReservation(id);
+    if (!currentUser) return;
+    approveReservation(id, currentUser.id);
     showToast("审批通过");
   };
 
   const handleRejectConfirm = () => {
-    if (!rejectReservationId || !rejectReason.trim()) return;
-    rejectReservation(rejectReservationId, rejectReason.trim());
+    if (!rejectReservationId || !rejectReason.trim() || !currentUser) return;
+    rejectReservation(rejectReservationId, rejectReason.trim(), currentUser.id);
     setShowRejectModal(false);
     setRejectReservationId(null);
     setRejectReason("");
@@ -138,28 +180,38 @@ export default function Labs() {
   };
 
   const selectedLabInfo = selectedLab ? labs.find((l) => l.id === selectedLab) : null;
+  const weekDays = getNext7Days();
 
-  const renderReservationTable = (reservations: typeof myReservations, showApprovalActions = false) => (
+  const renderReservationTable = (reservationsList: Reservation[], showApprovalActions = false, isTrainingList = false, isProcessedList = false) => (
     <div className="glass-card">
       <table className="data-table">
         <thead>
           <tr>
+            {(isTrainingList || isProcessedList) && <th>学生姓名</th>}
             <th>实验室</th>
             <th>类型</th>
             <th>时段</th>
             <th>费用</th>
             <th>用途</th>
             <th>状态</th>
+            {isProcessedList && <th>审批信息</th>}
             <th>操作</th>
           </tr>
         </thead>
         <tbody>
-          {reservations.map((r) => {
+          {reservationsList.map((r) => {
             const lab = labs.find((l) => l.id === r.labId);
+            const student = mockUsers.find((u) => u.id === r.userId);
             const showCost = r.status === "confirmed" && r.totalCost !== undefined && r.totalCost > 0;
             const canShowQr = r.status === "confirmed" && r.qrCode;
+            const approver = r.advisorApproverId || r.trainingApprovedBy || r.rejectedBy
+              ? mockUsers.find((u) => u.id === (r.advisorApproverId || r.trainingApprovedBy || r.rejectedBy))
+              : null;
             return (
               <tr key={r.id}>
+                {(isTrainingList || isProcessedList) && (
+                  <td className="font-medium text-white">{student?.name}</td>
+                )}
                 <td className="font-medium text-white">{lab?.name}</td>
                 <td>
                   {lab && (
@@ -178,9 +230,6 @@ export default function Labs() {
                 </td>
                 <td className="text-white/60">
                   <div>{r.purpose}</div>
-                  {r.status === "rejected" && r.rejectReason && (
-                    <div className="text-xs text-danger-400 mt-1">驳回原因：{r.rejectReason}</div>
-                  )}
                 </td>
                 <td>
                   <div className="flex flex-col gap-1">
@@ -199,11 +248,41 @@ export default function Labs() {
                        r.status === "rejected" ? "已拒绝" :
                        r.status === "cancelled" ? "已取消" : "已完成"}
                     </span>
+                    {r.status === "confirmed" && r.advisorApprovalTime && (
+                      <span className="text-xs text-success-400">
+                        导师通过于 {formatDateTime(r.advisorApprovalTime)}
+                      </span>
+                    )}
+                    {r.status === "confirmed" && r.trainingApprovalTime && (
+                      <span className="text-xs text-success-400">
+                        培训通过于 {formatDateTime(r.trainingApprovalTime)}
+                      </span>
+                    )}
+                    {r.status === "rejected" && (
+                      <span className="text-xs text-danger-400">
+                        {approver?.name} 于 {r.rejectedAt ? formatDateTime(r.rejectedAt) : ""} 驳回{r.rejectReason ? `，原因：${r.rejectReason}` : ""}
+                      </span>
+                    )}
                     {r.status === "pending_training" && !currentUser?.cleanRoomCertified && (
                       <span className="text-xs text-amber-400">请先完成洁净室培训</span>
                     )}
                   </div>
                 </td>
+                {isProcessedList && (
+                  <td className="text-white/60 text-sm">
+                    {approver && (
+                      <>
+                        <div>审批人：{approver.name}</div>
+                        {(r.advisorApprovalTime || r.trainingApprovalTime || r.rejectedAt) && (
+                          <div>审批时间：{formatDateTime(r.advisorApprovalTime || r.trainingApprovalTime || r.rejectedAt!)}</div>
+                        )}
+                        {r.rejectReason && (
+                          <div className="text-danger-400">驳回原因：{r.rejectReason}</div>
+                        )}
+                      </>
+                    )}
+                  </td>
+                )}
                 <td>
                   <div className="flex gap-2 flex-wrap">
                     {showApprovalActions && r.status === "pending_advisor" && (
@@ -226,7 +305,19 @@ export default function Labs() {
                         </button>
                       </>
                     )}
-                    {!showApprovalActions && canShowQr && (
+                    {isTrainingList && r.status === "pending_training" && (
+                      <button
+                        onClick={() => {
+                          if (!currentUser) return;
+                          confirmTrainingPassed(r.id, currentUser.id);
+                          showToast("培训通过");
+                        }}
+                        className="tag bg-success-500/20 text-success-400 cursor-pointer hover:bg-success-500/30"
+                      >
+                        <CheckCircle className="w-3 h-3" /> 培训通过
+                      </button>
+                    )}
+                    {!showApprovalActions && !isTrainingList && !isProcessedList && canShowQr && (
                       <button
                         onClick={() => {
                           const labInfo = labs.find((l) => l.id === r.labId);
@@ -242,10 +333,11 @@ export default function Labs() {
                         <CheckCircle className="w-3 h-3" /> 二维码
                       </button>
                     )}
-                    {!showApprovalActions && r.status === "pending_training" && currentUser?.cleanRoomCertified && (
+                    {!showApprovalActions && !isTrainingList && !isProcessedList && r.status === "pending_training" && currentUser?.cleanRoomCertified && (
                       <button
                         onClick={() => {
-                          confirmTrainingPassed(r.id);
+                          if (!currentUser) return;
+                          confirmTrainingPassed(r.id, currentUser.id);
                           showToast("已确认预约");
                         }}
                         className="tag bg-success-500/20 text-success-400 cursor-pointer hover:bg-success-500/30"
@@ -253,7 +345,7 @@ export default function Labs() {
                         <CheckCircle className="w-3 h-3" /> 确认预约
                       </button>
                     )}
-                    {!showApprovalActions && (r.status === "confirmed" || r.status === "pending" || r.status === "pending_advisor" || r.status === "pending_training") && (
+                    {!showApprovalActions && !isTrainingList && !isProcessedList && (r.status === "confirmed" || r.status === "pending" || r.status === "pending_advisor" || r.status === "pending_training") && (
                       <button
                         onClick={() => cancelReservation(r.id)}
                         className="tag bg-danger-500/20 text-danger-400 cursor-pointer hover:bg-danger-500/30"
@@ -266,9 +358,9 @@ export default function Labs() {
               </tr>
             );
           })}
-          {reservations.length === 0 && (
+          {reservationsList.length === 0 && (
             <tr>
-              <td colSpan={7} className="text-center py-12 text-white/40">
+              <td colSpan={isTrainingList || isProcessedList ? 8 : 7} className="text-center py-12 text-white/40">
                 暂无预约记录
               </td>
             </tr>
@@ -316,6 +408,32 @@ export default function Labs() {
               )}
             >
               待我审批 ({pendingAdvisorReservations.length})
+            </button>
+          )}
+          {currentUser && (currentUser.role === "labAdmin" || currentUser.role === "safetyOfficer" || currentUser.role === "dean") && (
+            <button
+              onClick={() => setTab("training")}
+              className={cn(
+                "px-5 py-2 rounded-xl text-sm font-medium transition-all",
+                tab === "training"
+                  ? "bg-primary-500 text-white shadow-lg shadow-primary-500/25"
+                  : "bg-white/5 text-white/60 hover:bg-white/10"
+              )}
+            >
+              待培训 ({pendingTrainingReservations.length})
+            </button>
+          )}
+          {currentUser && (currentUser.role === "advisor" || currentUser.role === "labAdmin" || currentUser.role === "safetyOfficer" || currentUser.role === "dean") && (
+            <button
+              onClick={() => setTab("processed")}
+              className={cn(
+                "px-5 py-2 rounded-xl text-sm font-medium transition-all",
+                tab === "processed"
+                  ? "bg-primary-500 text-white shadow-lg shadow-primary-500/25"
+                  : "bg-white/5 text-white/60 hover:bg-white/10"
+              )}
+            >
+              已处理记录 ({processedReservations.length})
             </button>
           )}
         </div>
@@ -366,6 +484,7 @@ export default function Labs() {
                       onClick={() => {
                         setSelectedLab(lab.id);
                         setShowModal(true);
+                        setConflictError(null);
                       }}
                     >
                       <div className="relative h-32 overflow-hidden">
@@ -447,6 +566,7 @@ export default function Labs() {
                         onClick={() => {
                           setSelectedLab(lab.id);
                           setShowModal(true);
+                          setConflictError(null);
                         }}
                         className="btn-primary w-full"
                       >
@@ -460,6 +580,10 @@ export default function Labs() {
           </>
         ) : tab === "approval" ? (
           renderReservationTable(pendingAdvisorReservations, true)
+        ) : tab === "training" ? (
+          renderReservationTable(pendingTrainingReservations, false, true)
+        ) : tab === "processed" ? (
+          renderReservationTable(processedReservations, false, false, true)
         ) : (
           renderReservationTable(myReservations)
         )}
@@ -472,17 +596,22 @@ export default function Labs() {
       )}
 
       {showModal && selectedLabInfo && (
-        <div className="modal-backdrop" onClick={() => setShowModal(false)}>
+        <div className="modal-backdrop" onClick={() => { setShowModal(false); setConflictError(null); }}>
           <div className="modal-content p-6" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-start justify-between mb-6">
               <div>
                 <h3 className="text-xl font-bold text-white">预约 {selectedLabInfo.name}</h3>
                 <p className="text-white/50 text-sm mt-1">{selectedLabInfo.location}</p>
               </div>
-              <button onClick={() => setShowModal(false)} className="text-white/50 hover:text-white">
+              <button onClick={() => { setShowModal(false); setConflictError(null); }} className="text-white/50 hover:text-white">
                 <X className="w-5 h-5" />
               </button>
             </div>
+            {conflictError && (
+              <div className="mb-4 p-3 rounded-lg bg-danger-500/20 border border-danger-500/30 text-danger-400 text-sm">
+                {conflictError}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-4 mb-4">
               <div>
                 <label className="label-text">开始时间</label>
@@ -491,7 +620,7 @@ export default function Labs() {
                   <input
                     type="datetime-local"
                     value={startTime}
-                    onChange={(e) => setStartTime(e.target.value)}
+                    onChange={(e) => { setStartTime(e.target.value); setConflictError(null); }}
                     className="input-field pl-10"
                   />
                 </div>
@@ -503,9 +632,51 @@ export default function Labs() {
                   <input
                     type="datetime-local"
                     value={endTime}
-                    onChange={(e) => setEndTime(e.target.value)}
+                    onChange={(e) => { setEndTime(e.target.value); setConflictError(null); }}
                     className="input-field pl-10"
                   />
+                </div>
+              </div>
+            </div>
+            <div className="mb-6">
+              <label className="label-text mb-2 block">未来7天时段占用（08:00-22:00）</label>
+              <div className="glass-card p-3 overflow-x-auto">
+                <div className="flex gap-2 min-w-max">
+                  {weekDays.map(({ dateStr, label }) => {
+                    const occupied = getOccupiedSlots(selectedLabInfo.id, dateStr);
+                    return (
+                      <div key={dateStr} className="flex flex-col items-center gap-1" style={{ minWidth: 110 }}>
+                        <span className="text-xs text-white/60 font-medium">{label}</span>
+                        <div className="flex gap-0.5">
+                          {Array.from({ length: 14 }, (_, i) => i + 8).map((hour) => (
+                            <div
+                              key={hour}
+                              className={cn(
+                                "w-1.5 h-6 rounded-sm",
+                                occupied.includes(hour) ? "bg-danger-500" : "bg-white/10"
+                              )}
+                              title={`${hour}:00 - ${hour + 1}:00 ${occupied.includes(hour) ? "已占用" : "空闲"}`}
+                            />
+                          ))}
+                        </div>
+                        <div className="flex gap-0.5 text-[9px] text-white/30 w-full justify-between px-0.5">
+                          <span>08</span>
+                          <span>15</span>
+                          <span>22</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-4 mt-3 text-xs text-white/50">
+                  <div className="flex items-center gap-1.5">
+                    <div className="w-3 h-3 rounded-sm bg-white/10" />
+                    <span>空闲</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <div className="w-3 h-3 rounded-sm bg-danger-500" />
+                    <span>已占用</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -544,7 +715,7 @@ export default function Labs() {
               </div>
             </div>
             <div className="flex gap-3 justify-end">
-              <button onClick={() => setShowModal(false)} className="btn-secondary">
+              <button onClick={() => { setShowModal(false); setConflictError(null); }} className="btn-secondary">
                 取消
               </button>
               <button

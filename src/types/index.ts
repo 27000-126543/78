@@ -54,7 +54,12 @@ export interface Reservation {
   createdAt: string;
   advisorApproval?: boolean;
   advisorApprovalTime?: string;
+  advisorApproverId?: string;
   rejectReason?: string;
+  trainingApprovedBy?: string;
+  trainingApprovalTime?: string;
+  rejectedBy?: string;
+  rejectedAt?: string;
 }
 
 export type EquipmentStatus = "idle" | "running" | "maintenance";

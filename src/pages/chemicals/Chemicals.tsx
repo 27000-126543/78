@@ -30,6 +30,7 @@ export default function Chemicals() {
     approvePurchase,
     rejectPurchase,
     getPendingAdvisorPurchase,
+    getAllPendingAdvisorPurchase,
     getPendingDirectorPurchase,
   } = useChemicalStore();
   const [purchaseTab, setPurchaseTab] = useState<"advisor" | "director">("advisor");
@@ -154,7 +155,7 @@ export default function Chemicals() {
                 } else if (currentUser?.role === "labAdmin") {
                   pendingCount = getPendingDirectorPurchase().length;
                 } else if (currentUser?.role === "dean") {
-                  pendingCount = getPendingAdvisorPurchase(currentUser.id).length + getPendingDirectorPurchase().length;
+                  pendingCount = getAllPendingAdvisorPurchase().length + getPendingDirectorPurchase().length;
                 }
                 return pendingCount > 0 ? (
                   <span className="ml-2 px-1.5 py-0.5 rounded-full bg-danger-500 text-[10px] font-bold">
@@ -289,9 +290,9 @@ export default function Chemicals() {
                   )}
                 >
                   待导师审批
-                  {getPendingAdvisorPurchase(currentUser.id).length > 0 && (
+                  {getAllPendingAdvisorPurchase().length > 0 && (
                     <span className="ml-2 px-1.5 py-0.5 rounded-full bg-danger-500 text-[10px] font-bold">
-                      {getPendingAdvisorPurchase(currentUser.id).length}
+                      {getAllPendingAdvisorPurchase().length}
                     </span>
                   )}
                 </button>
@@ -320,7 +321,7 @@ export default function Chemicals() {
                 displayList = getPendingDirectorPurchase();
               } else if (currentUser.role === "dean") {
                 displayList = purchaseTab === "advisor"
-                  ? getPendingAdvisorPurchase(currentUser.id)
+                  ? getAllPendingAdvisorPurchase()
                   : getPendingDirectorPurchase();
               }
 
@@ -336,7 +337,7 @@ export default function Chemicals() {
                 const chem = chemicals.find((c) => c.id === pr.chemicalId);
                 const proj = useDataStore.getState().getProjectById(pr.projectId || "");
                 const proposer = mockUsers.find((u) => u.id === pr.proposerId);
-                const canApproveAdvisor = currentUser?.role === "advisor" && pr.status === "pending_advisor";
+                const canApproveAdvisor = currentUser && ["advisor", "dean"].includes(currentUser.role) && pr.status === "pending_advisor";
                 const canApproveDirector = currentUser && ["labAdmin", "dean"].includes(currentUser.role) && pr.status === "pending_director";
                 return (
                   <div key={pr.id} className="glass-card p-5">

@@ -49,6 +49,7 @@ interface ChemicalState {
     reason: string
   ) => void;
   getPendingAdvisorPurchase: (advisorId: string) => PurchaseRequest[];
+  getAllPendingAdvisorPurchase: () => PurchaseRequest[];
   getPendingDirectorPurchase: () => PurchaseRequest[];
 }
 
@@ -204,6 +205,9 @@ export const useChemicalStore = create<ChemicalState>((set, get) => ({
         (studentIds.includes(r.proposerId) ||
           (r.projectId && advisorProjectIds.includes(r.projectId)))
     );
+  },
+  getAllPendingAdvisorPurchase: () => {
+    return get().purchaseRequests.filter((r) => r.status === "pending_advisor");
   },
   getPendingDirectorPurchase: () => {
     return get().purchaseRequests.filter((r) => r.status === "pending_director");
