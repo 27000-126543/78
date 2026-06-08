@@ -15,6 +15,7 @@ import { useChemicalStore } from "../../store/useChemicalStore";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useDataStore } from "../../store/useDataStore";
 import { cn, hazardLevelColor, hazardLevelLabel, formatDateTime, formatMoney } from "../../utils/helpers";
+import { mockUsers } from "../../mock/data";
 
 export default function Chemicals() {
   const { currentUser } = useAuthStore();
@@ -28,7 +29,10 @@ export default function Chemicals() {
     createPurchaseRequest,
     approvePurchase,
     rejectPurchase,
+    getPendingAdvisorPurchase,
+    getPendingDirectorPurchase,
   } = useChemicalStore();
+  const [purchaseTab, setPurchaseTab] = useState<"advisor" | "director">("advisor");
   const { getUserProjects } = useDataStore();
   const [tab, setTab] = useState<"stock" | "records" | "purchase">("stock");
   const [showStockIn, setShowStockIn] = useState<string | null>(null);
@@ -143,11 +147,21 @@ export default function Chemicals() {
               )}
             >
               采购审批
-              {purchaseRequests.filter((r) => r.status.startsWith("pending")).length > 0 && (
-                <span className="ml-2 px-1.5 py-0.5 rounded-full bg-danger-500 text-[10px] font-bold">
-                  {purchaseRequests.filter((r) => r.status.startsWith("pending")).length}
-                </span>
-              )}
+              {(() => {
+                let pendingCount = 0;
+                if (currentUser?.role === "advisor") {
+                  pendingCount = currentUser ? getPendingAdvisorPurchase(currentUser.id).length : 0;
+                } else if (currentUser?.role === "labAdmin") {
+                  pendingCount = getPendingDirectorPurchase().length;
+                } else if (currentUser?.role === "dean") {
+                  pendingCount = getPendingAdvisorPurchase(currentUser.id).length + getPendingDirectorPurchase().length;
+                }
+                return pendingCount > 0 ? (
+                  <span className="ml-2 px-1.5 py-0.5 rounded-full bg-danger-500 text-[10px] font-bold">
+                    {pendingCount}
+                  </span>
+                ) : null;
+              })()}
             </button>
           )}
         </div>
@@ -263,70 +277,138 @@ export default function Chemicals() {
           </div>
         )}
 
-        {tab === "purchase" && (
+        {tab === "purchase" && currentUser && (
           <div className="space-y-4">
-            {purchaseRequests.map((pr) => {
-              const chem = chemicals.find((c) => c.id === pr.chemicalId);
-              const canApproveAdvisor = currentUser?.role === "advisor" && pr.status === "pending_advisor";
-              const canApproveDirector = currentUser && ["labAdmin", "dean"].includes(currentUser.role) && pr.status === "pending_director";
-              return (
-                <div key={pr.id} className="glass-card p-5">
-                  <div className="flex items-start justify-between mb-4">
-                    <div>
-                      <h4 className="font-semibold text-white text-lg">{chem?.name}</h4>
-                      <p className="text-white/50 text-sm">采购数量：{pr.quantity}{chem?.unit} · 预估费用：{formatMoney(pr.estimatedCost)}</p>
-                    </div>
-                    <span className={cn("tag",
-                      pr.status === "approved" ? "bg-success-500/20 text-success-400" :
-                      pr.status === "rejected" ? "bg-danger-500/20 text-danger-400" :
-                      "bg-warning-500/20 text-warning-400"
-                    )}>
-                      {pr.status === "pending_advisor" ? "待导师审批" :
-                       pr.status === "pending_director" ? "待主任审批" :
-                       pr.status === "approved" ? "已通过" : "已驳回"}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-4 text-sm text-white/50 mb-4">
-                    <span className="flex items-center gap-1.5"><ShieldAlert className="w-3.5 h-3.5" />申请人：{pr.proposerId}</span>
-                    <span>申请时间：{formatDateTime(pr.createdAt)}</span>
-                  </div>
-                  <div className="glass-card p-3">
-                    <div className="flex items-center gap-6">
-                      <div className={cn(
-                        "flex items-center gap-2",
-                        pr.advisorApproval ? "text-success-400" : pr.status === "rejected" && !pr.advisorApproval ? "text-danger-400" : "text-white/40"
-                      )}>
-                        {pr.advisorApproval ? <CheckCircle className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
-                        导师审批 {pr.advisorApprovalTime && `· ${formatDateTime(pr.advisorApprovalTime)}`}
-                      </div>
-                      <div className={cn(
-                        "flex items-center gap-2",
-                        pr.directorApproval ? "text-success-400" : pr.status === "rejected" && !pr.directorApproval && pr.advisorApproval ? "text-danger-400" : "text-white/40"
-                      )}>
-                        {pr.directorApproval ? <CheckCircle className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
-                        主任审批 {pr.directorApprovalTime && `· ${formatDateTime(pr.directorApprovalTime)}`}
-                      </div>
-                    </div>
-                  </div>
-                  {(canApproveAdvisor || canApproveDirector) && (
-                    <div className="flex gap-2 mt-4 justify-end">
-                      <button
-                        onClick={() => rejectPurchase(pr.id, canApproveAdvisor ? "advisor" : "director", "不符合要求")}
-                        className="btn-danger !py-2 !px-4 text-sm"
-                      >
-                        驳回
-                      </button>
-                      <button
-                        onClick={() => approvePurchase(pr.id, canApproveAdvisor ? "advisor" : "director")}
-                        className="btn-primary !py-2 !px-4 text-sm"
-                      >
-                        通过
-                      </button>
-                    </div>
+            {currentUser.role === "dean" && (
+              <div className="flex items-center gap-2 mb-2">
+                <button
+                  onClick={() => setPurchaseTab("advisor")}
+                  className={cn(
+                    "px-4 py-1.5 rounded-lg text-sm font-medium transition-all",
+                    purchaseTab === "advisor" ? "bg-warning-500 text-white" : "bg-white/5 text-white/60 hover:bg-white/10"
                   )}
-                </div>
-              );
-            })}
+                >
+                  待导师审批
+                  {getPendingAdvisorPurchase(currentUser.id).length > 0 && (
+                    <span className="ml-2 px-1.5 py-0.5 rounded-full bg-danger-500 text-[10px] font-bold">
+                      {getPendingAdvisorPurchase(currentUser.id).length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  onClick={() => setPurchaseTab("director")}
+                  className={cn(
+                    "px-4 py-1.5 rounded-lg text-sm font-medium transition-all",
+                    purchaseTab === "director" ? "bg-primary-500 text-white" : "bg-white/5 text-white/60 hover:bg-white/10"
+                  )}
+                >
+                  待主任审批
+                  {getPendingDirectorPurchase().length > 0 && (
+                    <span className="ml-2 px-1.5 py-0.5 rounded-full bg-danger-500 text-[10px] font-bold">
+                      {getPendingDirectorPurchase().length}
+                    </span>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {(() => {
+              let displayList: typeof purchaseRequests = [];
+              if (currentUser.role === "advisor") {
+                displayList = getPendingAdvisorPurchase(currentUser.id);
+              } else if (currentUser.role === "labAdmin") {
+                displayList = getPendingDirectorPurchase();
+              } else if (currentUser.role === "dean") {
+                displayList = purchaseTab === "advisor"
+                  ? getPendingAdvisorPurchase(currentUser.id)
+                  : getPendingDirectorPurchase();
+              }
+
+              if (displayList.length === 0) {
+                return (
+                  <div className="glass-card p-10 text-center text-white/40">
+                    暂无待审批的采购申请
+                  </div>
+                );
+              }
+
+              return displayList.map((pr) => {
+                const chem = chemicals.find((c) => c.id === pr.chemicalId);
+                const proj = useDataStore.getState().getProjectById(pr.projectId || "");
+                const proposer = mockUsers.find((u) => u.id === pr.proposerId);
+                const canApproveAdvisor = currentUser?.role === "advisor" && pr.status === "pending_advisor";
+                const canApproveDirector = currentUser && ["labAdmin", "dean"].includes(currentUser.role) && pr.status === "pending_director";
+                return (
+                  <div key={pr.id} className="glass-card p-5">
+                    <div className="flex items-start justify-between mb-4">
+                      <div>
+                        <h4 className="font-semibold text-white text-lg">{chem?.name}</h4>
+                        <p className="text-white/50 text-sm">
+                          采购数量：{pr.quantity}{chem?.unit} · 预估费用：{formatMoney(pr.estimatedCost)}
+                          {proj && <span className="ml-2">· 关联项目：{proj.name}</span>}
+                        </p>
+                      </div>
+                      <span className={cn("tag",
+                        pr.status === "pending_advisor" ? "bg-warning-500/20 text-warning-400 border border-warning-500/30" :
+                        pr.status === "pending_director" ? "bg-primary-500/20 text-primary-400 border border-primary-500/30" :
+                        pr.status === "approved" ? "bg-success-500/20 text-success-400 border border-success-500/30" :
+                        "bg-danger-500/20 text-danger-400 border border-danger-500/30"
+                      )}>
+                        {pr.status === "pending_advisor" ? "待导师审批" :
+                         pr.status === "pending_director" ? "待主任审批" :
+                         pr.status === "approved" ? "已通过" : "已驳回"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-4 text-sm text-white/50 mb-4 flex-wrap">
+                      <span className="flex items-center gap-1.5">
+                        <ShieldAlert className="w-3.5 h-3.5" />
+                        申请人：{proposer?.name || pr.proposerId}
+                      </span>
+                      <span>申请时间：{formatDateTime(pr.createdAt)}</span>
+                    </div>
+                    {pr.status === "rejected" && pr.rejectReason && (
+                      <div className="mb-4 p-3 rounded-lg bg-danger-500/10 border border-danger-500/30 text-danger-400 text-sm">
+                        驳回原因：{pr.rejectReason}
+                      </div>
+                    )}
+                    <div className="glass-card p-3">
+                      <div className="flex items-center gap-6 flex-wrap">
+                        <div className={cn(
+                          "flex items-center gap-2",
+                          pr.advisorApproval ? "text-success-400" : pr.status === "rejected" && !pr.advisorApproval ? "text-danger-400" : "text-white/40"
+                        )}>
+                          {pr.advisorApproval ? <CheckCircle className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
+                          导师审批 {pr.advisorApprovalTime && `· ${formatDateTime(pr.advisorApprovalTime)}`}
+                        </div>
+                        <div className={cn(
+                          "flex items-center gap-2",
+                          pr.directorApproval ? "text-success-400" : pr.status === "rejected" && !pr.directorApproval && pr.advisorApproval ? "text-danger-400" : "text-white/40"
+                        )}>
+                          {pr.directorApproval ? <CheckCircle className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
+                          主任审批 {pr.directorApprovalTime && `· ${formatDateTime(pr.directorApprovalTime)}`}
+                        </div>
+                      </div>
+                    </div>
+                    {(canApproveAdvisor || canApproveDirector) && (
+                      <div className="flex gap-2 mt-4 justify-end">
+                        <button
+                          onClick={() => rejectPurchase(pr.id, canApproveAdvisor ? "advisor" : "director", "不符合要求")}
+                          className="btn-danger !py-2 !px-4 text-sm"
+                        >
+                          驳回
+                        </button>
+                        <button
+                          onClick={() => approvePurchase(pr.id, canApproveAdvisor ? "advisor" : "director")}
+                          className="btn-primary !py-2 !px-4 text-sm"
+                        >
+                          通过
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              });
+            })()}
           </div>
         )}
       </main>

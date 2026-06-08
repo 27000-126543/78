@@ -11,25 +11,9 @@ import Budget from "./pages/budget/Budget";
 import UserAdmin from "./pages/admin/UserAdmin";
 import RulesAdmin from "./pages/admin/RulesAdmin";
 import Sidebar from "./components/layout/Sidebar";
-import { useAuthStore } from "./store/useAuthStore";
-import type { UserRole } from "./types";
+import ProtectedRoute from "./components/RequireAuth";
 import { useSafetyStore } from "./store/useSafetyStore";
 import { useEquipmentStore } from "./store/useEquipmentStore";
-
-function RequireAuth({ children, allowedRoles }: { children: React.ReactNode; allowedRoles?: UserRole[] }) {
-  const { currentUser, hasPermission } = useAuthStore();
-  const location = useLocation();
-
-  if (!currentUser) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
-  }
-
-  if (allowedRoles && !hasPermission(allowedRoles)) {
-    return <Navigate to="/dashboard" replace />;
-  }
-
-  return <>{children}</>;
-}
 
 function AppLayout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
@@ -68,76 +52,76 @@ export default function App() {
           <Route
             path="/dashboard"
             element={
-              <RequireAuth>
+              <ProtectedRoute allowedRoles={["student", "advisor", "labAdmin", "safetyOfficer", "dean"]}>
                 <Dashboard />
-              </RequireAuth>
+              </ProtectedRoute>
             }
           />
           <Route
             path="/labs"
             element={
-              <RequireAuth allowedRoles={["student", "advisor", "labAdmin", "dean"]}>
+              <ProtectedRoute allowedRoles={["student", "advisor", "labAdmin", "dean"]}>
                 <Labs />
-              </RequireAuth>
+              </ProtectedRoute>
             }
           />
           <Route
             path="/equipment"
             element={
-              <RequireAuth allowedRoles={["student", "advisor", "labAdmin", "dean"]}>
+              <ProtectedRoute allowedRoles={["student", "advisor", "labAdmin", "dean"]}>
                 <Equipment />
-              </RequireAuth>
+              </ProtectedRoute>
             }
           />
           <Route
             path="/chemicals"
             element={
-              <RequireAuth>
+              <ProtectedRoute allowedRoles={["advisor", "labAdmin", "dean"]}>
                 <Chemicals />
-              </RequireAuth>
+              </ProtectedRoute>
             }
           />
           <Route
             path="/safety"
             element={
-              <RequireAuth allowedRoles={["labAdmin", "safetyOfficer", "dean"]}>
+              <ProtectedRoute allowedRoles={["labAdmin", "safetyOfficer", "dean"]}>
                 <Safety />
-              </RequireAuth>
+              </ProtectedRoute>
             }
           />
           <Route
             path="/data"
             element={
-              <RequireAuth allowedRoles={["student", "advisor", "dean"]}>
+              <ProtectedRoute allowedRoles={["student", "advisor", "dean"]}>
                 <DataPage />
-              </RequireAuth>
+              </ProtectedRoute>
             }
           />
           <Route
             path="/budget"
             element={
-              <RequireAuth allowedRoles={["advisor", "dean"]}>
+              <ProtectedRoute allowedRoles={["advisor", "dean"]}>
                 <Budget />
-              </RequireAuth>
+              </ProtectedRoute>
             }
           />
           <Route
             path="/admin/users"
             element={
-              <RequireAuth allowedRoles={["dean"]}>
+              <ProtectedRoute allowedRoles={["dean"]}>
                 <UserAdmin />
-              </RequireAuth>
+              </ProtectedRoute>
             }
           />
           <Route
             path="/admin/rules"
             element={
-              <RequireAuth allowedRoles={["dean", "labAdmin"]}>
+              <ProtectedRoute allowedRoles={["dean"]}>
                 <RulesAdmin />
-              </RequireAuth>
+              </ProtectedRoute>
             }
           />
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AppLayout>
     </Router>

@@ -11,6 +11,8 @@ import {
   X,
   CheckCircle,
   Ban,
+  ThumbsUp,
+  ThumbsDown,
 } from "lucide-react";
 import Header from "../../components/layout/Header";
 import { useLabStore } from "../../store/useLabStore";
@@ -42,9 +44,13 @@ export default function Labs() {
     createReservation,
     getVisibleReservations,
     cancelReservation,
+    approveReservation,
+    rejectReservation,
+    confirmTrainingPassed,
+    getPendingAdvisorReservations,
   } = useLabStore();
   const [search, setSearch] = useState("");
-  const [tab, setTab] = useState<"browse" | "my">("browse");
+  const [tab, setTab] = useState<"browse" | "my" | "approval">("browse");
   const [showModal, setShowModal] = useState(false);
   const [selectedLab, setSelectedLab] = useState<string | null>(null);
   const [startTime, setStartTime] = useState("");
@@ -53,9 +59,18 @@ export default function Labs() {
   const [lastReservation, setLastReservation] = useState<{
     qrCode: string;
     labName: string;
-    cost: number;
+    cost?: number;
     time: string;
   } | null>(null);
+  const [showRejectModal, setShowRejectModal] = useState(false);
+  const [rejectReservationId, setRejectReservationId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 2000);
+  };
 
   const displayLabs = tab === "browse"
     ? labs
@@ -68,6 +83,9 @@ export default function Labs() {
     : [];
 
   const myReservations = currentUser ? getVisibleReservations(currentUser) : [];
+  const pendingAdvisorReservations = currentUser && currentUser.role === "advisor"
+    ? getPendingAdvisorReservations(currentUser.id)
+    : [];
   const recommendations = selectedType !== "all" ? recommendLabs(selectedType, 3) : [];
 
   const handleReserve = () => {
@@ -94,7 +112,7 @@ export default function Labs() {
       setLastReservation({
         qrCode: reservation.qrCode,
         labName: lab.name,
-        cost: totalCost,
+        cost: reservation.status === "confirmed" ? totalCost : undefined,
         time: `${formatDateTime(start.toISOString())} - ${formatDateTime(end.toISOString())}`,
       });
     }
@@ -105,13 +123,166 @@ export default function Labs() {
     setPurpose("");
   };
 
+  const handleApprove = (id: string) => {
+    approveReservation(id);
+    showToast("审批通过");
+  };
+
+  const handleRejectConfirm = () => {
+    if (!rejectReservationId || !rejectReason.trim()) return;
+    rejectReservation(rejectReservationId, rejectReason.trim());
+    setShowRejectModal(false);
+    setRejectReservationId(null);
+    setRejectReason("");
+    showToast("已驳回");
+  };
+
   const selectedLabInfo = selectedLab ? labs.find((l) => l.id === selectedLab) : null;
+
+  const renderReservationTable = (reservations: typeof myReservations, showApprovalActions = false) => (
+    <div className="glass-card">
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th>实验室</th>
+            <th>类型</th>
+            <th>时段</th>
+            <th>费用</th>
+            <th>用途</th>
+            <th>状态</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {reservations.map((r) => {
+            const lab = labs.find((l) => l.id === r.labId);
+            const showCost = r.status === "confirmed" && r.totalCost !== undefined && r.totalCost > 0;
+            const canShowQr = r.status === "confirmed" && r.qrCode;
+            return (
+              <tr key={r.id}>
+                <td className="font-medium text-white">{lab?.name}</td>
+                <td>
+                  {lab && (
+                    <span className={cn("tag border", labTypeColor(lab.type))}>
+                      {labTypeLabel(lab.type)}
+                    </span>
+                  )}
+                </td>
+                <td className="text-white/70">
+                  {formatDateTime(r.startTime)}
+                  <br />
+                  <span className="text-xs text-white/40">至 {formatDateTime(r.endTime)}</span>
+                </td>
+                <td className="font-display text-primary-400 font-semibold">
+                  {showCost ? formatMoney(r.totalCost!) : "--"}
+                </td>
+                <td className="text-white/60">
+                  <div>{r.purpose}</div>
+                  {r.status === "rejected" && r.rejectReason && (
+                    <div className="text-xs text-danger-400 mt-1">驳回原因：{r.rejectReason}</div>
+                  )}
+                </td>
+                <td>
+                  <div className="flex flex-col gap-1">
+                    <span className={cn("tag",
+                      r.status === "confirmed" ? "bg-success-500/20 text-success-400" :
+                      r.status === "pending" || r.status === "pending_advisor" ? "bg-warning-500/20 text-warning-400" :
+                      r.status === "pending_training" ? "bg-amber-500/20 text-amber-400" :
+                      r.status === "rejected" ? "bg-danger-500/20 text-danger-400" :
+                      r.status === "cancelled" ? "bg-white/10 text-white/40" :
+                      "bg-white/10 text-white/60"
+                    )}>
+                      {r.status === "confirmed" ? "已确认" :
+                       r.status === "pending" ? "待审核" :
+                       r.status === "pending_advisor" ? "待导师审批" :
+                       r.status === "pending_training" ? "待培训通过" :
+                       r.status === "rejected" ? "已拒绝" :
+                       r.status === "cancelled" ? "已取消" : "已完成"}
+                    </span>
+                    {r.status === "pending_training" && !currentUser?.cleanRoomCertified && (
+                      <span className="text-xs text-amber-400">请先完成洁净室培训</span>
+                    )}
+                  </div>
+                </td>
+                <td>
+                  <div className="flex gap-2 flex-wrap">
+                    {showApprovalActions && r.status === "pending_advisor" && (
+                      <>
+                        <button
+                          onClick={() => handleApprove(r.id)}
+                          className="tag bg-success-500/20 text-success-400 cursor-pointer hover:bg-success-500/30"
+                        >
+                          <ThumbsUp className="w-3 h-3" /> 通过
+                        </button>
+                        <button
+                          onClick={() => {
+                            setRejectReservationId(r.id);
+                            setRejectReason("");
+                            setShowRejectModal(true);
+                          }}
+                          className="tag bg-danger-500/20 text-danger-400 cursor-pointer hover:bg-danger-500/30"
+                        >
+                          <ThumbsDown className="w-3 h-3" /> 驳回
+                        </button>
+                      </>
+                    )}
+                    {!showApprovalActions && canShowQr && (
+                      <button
+                        onClick={() => {
+                          const labInfo = labs.find((l) => l.id === r.labId);
+                          setLastReservation({
+                            qrCode: r.qrCode!,
+                            labName: labInfo?.name || "",
+                            cost: r.status === "confirmed" ? r.totalCost : undefined,
+                            time: `${formatDateTime(r.startTime)} - ${formatDateTime(r.endTime)}`,
+                          });
+                        }}
+                        className="tag bg-primary-500/20 text-primary-400 cursor-pointer hover:bg-primary-500/30"
+                      >
+                        <CheckCircle className="w-3 h-3" /> 二维码
+                      </button>
+                    )}
+                    {!showApprovalActions && r.status === "pending_training" && currentUser?.cleanRoomCertified && (
+                      <button
+                        onClick={() => {
+                          confirmTrainingPassed(r.id);
+                          showToast("已确认预约");
+                        }}
+                        className="tag bg-success-500/20 text-success-400 cursor-pointer hover:bg-success-500/30"
+                      >
+                        <CheckCircle className="w-3 h-3" /> 确认预约
+                      </button>
+                    )}
+                    {!showApprovalActions && (r.status === "confirmed" || r.status === "pending" || r.status === "pending_advisor" || r.status === "pending_training") && (
+                      <button
+                        onClick={() => cancelReservation(r.id)}
+                        className="tag bg-danger-500/20 text-danger-400 cursor-pointer hover:bg-danger-500/30"
+                      >
+                        <Ban className="w-3 h-3" /> 取消
+                      </button>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+          {reservations.length === 0 && (
+            <tr>
+              <td colSpan={7} className="text-center py-12 text-white/40">
+                暂无预约记录
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
 
   return (
     <div className="flex flex-col min-h-screen">
       <Header title="实验室预约" />
       <main className="flex-1 p-6 overflow-auto">
-        <div className="flex items-center gap-2 mb-6">
+        <div className="flex items-center gap-2 mb-6 flex-wrap">
           <button
             onClick={() => setTab("browse")}
             className={cn(
@@ -134,6 +305,19 @@ export default function Labs() {
           >
             我的预约 ({myReservations.length})
           </button>
+          {currentUser?.role === "advisor" && (
+            <button
+              onClick={() => setTab("approval")}
+              className={cn(
+                "px-5 py-2 rounded-xl text-sm font-medium transition-all",
+                tab === "approval"
+                  ? "bg-primary-500 text-white shadow-lg shadow-primary-500/25"
+                  : "bg-white/5 text-white/60 hover:bg-white/10"
+              )}
+            >
+              待我审批 ({pendingAdvisorReservations.length})
+            </button>
+          )}
         </div>
 
         {tab === "browse" ? (
@@ -274,100 +458,18 @@ export default function Labs() {
               })}
             </div>
           </>
+        ) : tab === "approval" ? (
+          renderReservationTable(pendingAdvisorReservations, true)
         ) : (
-          <div className="glass-card">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>实验室</th>
-                  <th>类型</th>
-                  <th>时段</th>
-                  <th>费用</th>
-                  <th>用途</th>
-                  <th>状态</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {myReservations.map((r) => {
-                  const lab = labs.find((l) => l.id === r.labId);
-                  return (
-                    <tr key={r.id}>
-                      <td className="font-medium text-white">{lab?.name}</td>
-                      <td>
-                        {lab && (
-                          <span className={cn("tag border", labTypeColor(lab.type))}>
-                            {labTypeLabel(lab.type)}
-                          </span>
-                        )}
-                      </td>
-                      <td className="text-white/70">
-                        {formatDateTime(r.startTime)}
-                        <br />
-                        <span className="text-xs text-white/40">至 {formatDateTime(r.endTime)}</span>
-                      </td>
-                      <td className="font-display text-primary-400 font-semibold">{formatMoney(r.totalCost)}</td>
-                      <td className="text-white/60">{r.purpose}</td>
-                      <td>
-                        <span className={cn("tag",
-                          r.status === "confirmed" ? "bg-success-500/20 text-success-400" :
-                          r.status === "pending" || r.status === "pending_advisor" ? "bg-warning-500/20 text-warning-400" :
-                          r.status === "pending_training" ? "bg-amber-500/20 text-amber-400" :
-                          r.status === "rejected" ? "bg-danger-500/20 text-danger-400" :
-                          r.status === "cancelled" ? "bg-white/10 text-white/40" :
-                          "bg-white/10 text-white/60"
-                        )}>
-                          {r.status === "confirmed" ? "已确认" :
-                           r.status === "pending" ? "待审核" :
-                           r.status === "pending_advisor" ? "待导师审批" :
-                           r.status === "pending_training" ? "待培训通过" :
-                           r.status === "rejected" ? "已拒绝" :
-                           r.status === "cancelled" ? "已取消" : "已完成"}
-                        </span>
-                      </td>
-                      <td>
-                        <div className="flex gap-2">
-                          {r.status === "confirmed" && (
-                            <button
-                              onClick={() => {
-                                const labInfo = labs.find((l) => l.id === r.labId);
-                                setLastReservation({
-                                  qrCode: r.qrCode,
-                                  labName: labInfo?.name || "",
-                                  cost: r.totalCost,
-                                  time: `${formatDateTime(r.startTime)} - ${formatDateTime(r.endTime)}`,
-                                });
-                              }}
-                              className="tag bg-primary-500/20 text-primary-400 cursor-pointer hover:bg-primary-500/30"
-                            >
-                              <CheckCircle className="w-3 h-3" /> 二维码
-                            </button>
-                          )}
-                          {(r.status === "confirmed" || r.status === "pending" || r.status === "pending_advisor" || r.status === "pending_training") && (
-                            <button
-                              onClick={() => cancelReservation(r.id)}
-                              className="tag bg-danger-500/20 text-danger-400 cursor-pointer hover:bg-danger-500/30"
-                            >
-                              <Ban className="w-3 h-3" /> 取消
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-                {myReservations.length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="text-center py-12 text-white/40">
-                      暂无预约记录
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+          renderReservationTable(myReservations)
         )}
       </main>
+
+      {toast && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 glass-card px-6 py-3 text-white text-sm shadow-lg">
+          {toast}
+        </div>
+      )}
 
       {showModal && selectedLabInfo && (
         <div className="modal-backdrop" onClick={() => setShowModal(false)}>
@@ -474,14 +576,54 @@ export default function Labs() {
                 <span className="text-white/50">使用时段</span>
                 <span className="text-white text-xs">{lastReservation.time}</span>
               </div>
-              <div className="flex justify-between text-sm">
-                <span className="text-white/50">费用</span>
-                <span className="font-display text-primary-400 font-bold">{formatMoney(lastReservation.cost)}</span>
-              </div>
+              {lastReservation.cost !== undefined && (
+                <div className="flex justify-between text-sm">
+                  <span className="text-white/50">费用</span>
+                  <span className="font-display text-primary-400 font-bold">{formatMoney(lastReservation.cost)}</span>
+                </div>
+              )}
             </div>
             <button onClick={() => setLastReservation(null)} className="btn-primary w-full">
               完成
             </button>
+          </div>
+        </div>
+      )}
+
+      {showRejectModal && (
+        <div className="modal-backdrop" onClick={() => { setShowRejectModal(false); setRejectReservationId(null); setRejectReason(""); }}>
+          <div className="modal-content p-6 max-w-md" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between mb-6">
+              <div>
+                <h3 className="text-xl font-bold text-white">驳回预约</h3>
+                <p className="text-white/50 text-sm mt-1">请填写驳回原因</p>
+              </div>
+              <button onClick={() => { setShowRejectModal(false); setRejectReservationId(null); setRejectReason(""); }} className="text-white/50 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="mb-6">
+              <label className="label-text">驳回原因</label>
+              <textarea
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                rows={4}
+                placeholder="请输入驳回原因..."
+                className="input-field resize-none"
+              />
+            </div>
+            <div className="flex gap-3 justify-end">
+              <button onClick={() => { setShowRejectModal(false); setRejectReservationId(null); setRejectReason(""); }} className="btn-secondary">
+                取消
+              </button>
+              <button
+                onClick={handleRejectConfirm}
+                disabled={!rejectReason.trim()}
+                className="btn-primary bg-danger-500 hover:bg-danger-600"
+              >
+                确认驳回
+              </button>
+            </div>
           </div>
         </div>
       )}

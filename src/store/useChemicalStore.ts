@@ -10,6 +10,7 @@ import {
   mockChemicalRecords,
   mockPurchaseRequests,
   mockUsers,
+  mockProjects,
 } from "../mock/data";
 import { useAuthStore } from "./useAuthStore";
 
@@ -191,12 +192,17 @@ export const useChemicalStore = create<ChemicalState>((set, get) => ({
     }));
   },
   getPendingAdvisorPurchase: (advisorId) => {
-    const { users } = useAuthStore.getState();
-    const studentIds = users
+    const studentIds = mockUsers
       .filter((u) => u.advisorId === advisorId)
       .map((u) => u.id);
+    const advisorProjectIds = mockProjects
+      .filter((p) => p.advisorId === advisorId)
+      .map((p) => p.id);
     return get().purchaseRequests.filter(
-      (r) => r.status === "pending_advisor" && studentIds.includes(r.proposerId)
+      (r) =>
+        r.status === "pending_advisor" &&
+        (studentIds.includes(r.proposerId) ||
+          (r.projectId && advisorProjectIds.includes(r.projectId)))
     );
   },
   getPendingDirectorPurchase: () => {

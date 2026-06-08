@@ -133,6 +133,7 @@ export interface PurchaseRequest {
   rejectReason?: string;
   estimatedCost: number;
   createdAt: string;
+  projectId?: string;
 }
 
 export type HazardLevel = "low" | "medium" | "high" | "critical";
