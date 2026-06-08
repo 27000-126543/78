@@ -24,6 +24,7 @@ export const mockUsers: User[] = [
     college: "化学与分子工程学院",
     advisorId: "u3",
     cleanRoomCertified: false,
+    cleanRoomCertExpiry: undefined,
   },
   {
     id: "u2",
@@ -34,6 +35,7 @@ export const mockUsers: User[] = [
     college: "化学与分子工程学院",
     advisorId: "u3",
     cleanRoomCertified: true,
+    cleanRoomCertExpiry: "2027-06-08T00:00:00.000Z",
   },
   {
     id: "u3",

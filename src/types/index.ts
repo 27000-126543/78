@@ -14,6 +14,7 @@ export interface User {
   college: string;
   avatar?: string;
   cleanRoomCertified?: boolean;
+  cleanRoomCertExpiry?: string;
   advisorId?: string;
 }
 
@@ -49,6 +50,7 @@ export interface Reservation {
   endTime: string;
   status: ReservationStatus;
   totalCost?: number;
+  originalTotalCost?: number;
   qrCode?: string;
   purpose: string;
   createdAt: string;
@@ -60,6 +62,10 @@ export interface Reservation {
   trainingApprovalTime?: string;
   rejectedBy?: string;
   rejectedAt?: string;
+  cancelledBy?: string;
+  cancelledAt?: string;
+  cancelledReason?: string;
+  settled?: boolean;
 }
 
 export type EquipmentStatus = "idle" | "running" | "maintenance";

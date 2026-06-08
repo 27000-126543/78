@@ -12,6 +12,11 @@ function isSameDay(d1: Date, d2: Date): boolean {
     d1.getDate() === d2.getDate();
 }
 
+interface BillingReservation extends Reservation {
+  lab?: Lab;
+  user?: User;
+}
+
 interface LabState {
   labs: Lab[];
   reservations: Reservation[];
@@ -23,12 +28,16 @@ interface LabState {
   createReservation: (
     data: Omit<Reservation, "id" | "qrCode" | "createdAt" | "status">,
     labType: LabType,
-    userCleanCert: boolean
+    userCleanCert: boolean,
+    userCleanCertExpiry?: string
   ) => { success: boolean; reservation?: Reservation; error?: string };
-  cancelReservation: (reservationId: string) => void;
+  cancelReservation: (reservationId: string, cancellerId: string, reason?: string) => void;
   approveReservation: (reservationId: string, approverId: string) => void;
   rejectReservation: (reservationId: string, reason: string, rejecterId: string) => void;
-  confirmTrainingPassed: (reservationId: string, approverId: string) => void;
+  confirmTrainingPassed: (reservationId: string, approverId: string) => { success: boolean; userId?: string };
+  rescheduleReservation: (reservationId: string, newStartTime: string, newEndTime: string) => { success: boolean; error?: string };
+  getBillingReservations: (filters?: { labId?: string; userId?: string; dateFrom?: string; dateTo?: string }) => BillingReservation[];
+  toggleReservationSettled: (reservationId: string) => void;
   getPendingAdvisorReservations: (advisorId: string) => Reservation[];
   getPendingTrainingReservations: () => Reservation[];
   getProcessedReservations: (userId: string, userRole: string) => Reservation[];
@@ -68,7 +77,7 @@ export const useLabStore = create<LabState>((set, get) => ({
     }
     return reservations;
   },
-  createReservation: (data, labType, userCleanCert) => {
+  createReservation: (data, labType, userCleanCert, userCleanCertExpiry) => {
     const { checkConflict } = get();
     const conflict = checkConflict(data.labId, data.startTime, data.endTime);
     if (conflict.conflict) {
@@ -86,9 +95,16 @@ export const useLabStore = create<LabState>((set, get) => ({
       status = "pending_advisor";
       qrCode = "";
     } else {
-      if (userCleanCert) {
-        status = "confirmed";
-        qrCode = generateQrCode(data.labId, data.startTime, data.userId);
+      if (userCleanCert && userCleanCertExpiry) {
+        const now = new Date();
+        const expiry = new Date(userCleanCertExpiry);
+        if (expiry > now) {
+          status = "confirmed";
+          qrCode = generateQrCode(data.labId, data.startTime, data.userId);
+        } else {
+          status = "pending_training";
+          qrCode = "";
+        }
       } else {
         status = "pending_training";
         qrCode = "";
@@ -107,17 +123,30 @@ export const useLabStore = create<LabState>((set, get) => ({
     }));
     return { success: true, reservation: newReservation };
   },
-  cancelReservation: (reservationId) => {
+  cancelReservation: (reservationId, cancellerId, reason) => {
     set((state) => ({
       reservations: state.reservations.map((r) =>
-        r.id === reservationId ? { ...r, status: "cancelled" } : r
+        r.id === reservationId
+          ? {
+              ...r,
+              status: "cancelled",
+              cancelledBy: cancellerId,
+              cancelledAt: new Date().toISOString(),
+              cancelledReason: reason,
+              originalTotalCost: r.totalCost,
+            }
+          : r
       ),
     }));
   },
   approveReservation: (reservationId, approverId) => {
+    const { getLabById } = get();
     set((state) => ({
       reservations: state.reservations.map((r) => {
         if (r.id === reservationId && r.status === "pending_advisor") {
+          const lab = getLabById(r.labId);
+          const hours = (new Date(r.endTime).getTime() - new Date(r.startTime).getTime()) / 3600000;
+          const totalCost = lab ? hours * lab.hourlyRate : r.totalCost;
           return {
             ...r,
             status: "confirmed",
@@ -125,6 +154,7 @@ export const useLabStore = create<LabState>((set, get) => ({
             advisorApproval: true,
             advisorApprovalTime: new Date().toISOString(),
             advisorApproverId: approverId,
+            totalCost,
           };
         }
         return r;
@@ -148,19 +178,81 @@ export const useLabStore = create<LabState>((set, get) => ({
     }));
   },
   confirmTrainingPassed: (reservationId, approverId) => {
+    const { getLabById, reservations } = get();
+    const target = reservations.find((r) => r.id === reservationId && r.status === "pending_training");
+    if (!target) return { success: false };
     set((state) => ({
       reservations: state.reservations.map((r) => {
         if (r.id === reservationId && r.status === "pending_training") {
+          const lab = getLabById(r.labId);
+          const hours = (new Date(r.endTime).getTime() - new Date(r.startTime).getTime()) / 3600000;
+          const totalCost = lab ? hours * lab.hourlyRate : r.totalCost;
           return {
             ...r,
             status: "confirmed",
             qrCode: generateQrCode(r.labId, r.startTime, r.userId),
             trainingApprovedBy: approverId,
             trainingApprovalTime: new Date().toISOString(),
+            totalCost,
           };
         }
         return r;
       }),
+    }));
+    return { success: true, userId: target.userId };
+  },
+  rescheduleReservation: (reservationId, newStartTime, newEndTime) => {
+    const { reservations, checkConflict, getLabById } = get();
+    const reservation = reservations.find((r) => r.id === reservationId);
+    if (!reservation) return { success: false, error: "预约不存在" };
+    const conflict = checkConflict(reservation.labId, newStartTime, newEndTime, reservationId);
+    if (conflict.conflict) return { success: false, error: "新时段与其他预约冲突" };
+    const lab = getLabById(reservation.labId);
+    const start = new Date(newStartTime).getTime();
+    const end = new Date(newEndTime).getTime();
+    const hours = (end - start) / 3600000;
+    const totalCost = lab ? hours * lab.hourlyRate : reservation.totalCost;
+    set((state) => ({
+      reservations: state.reservations.map((r) =>
+        r.id === reservationId
+          ? {
+              ...r,
+              startTime: newStartTime,
+              endTime: newEndTime,
+              totalCost,
+              qrCode: r.qrCode ? generateQrCode(r.labId, newStartTime, r.userId) : r.qrCode,
+            }
+          : r
+      ),
+    }));
+    return { success: true };
+  },
+  getBillingReservations: (filters) => {
+    const { reservations, labs } = get();
+    let list = reservations.filter((r) =>
+      r.status === "confirmed" || r.status === "completed" || r.status === "cancelled"
+    );
+    if (filters?.labId) list = list.filter((r) => r.labId === filters.labId);
+    if (filters?.userId) list = list.filter((r) => r.userId === filters.userId);
+    if (filters?.dateFrom) {
+      const from = new Date(filters.dateFrom).getTime();
+      list = list.filter((r) => new Date(r.startTime).getTime() >= from);
+    }
+    if (filters?.dateTo) {
+      const to = new Date(filters.dateTo).getTime();
+      list = list.filter((r) => new Date(r.startTime).getTime() <= to);
+    }
+    return list.map((r) => ({
+      ...r,
+      lab: labs.find((l) => l.id === r.labId),
+      user: mockUsers.find((u) => u.id === r.userId),
+    }));
+  },
+  toggleReservationSettled: (reservationId) => {
+    set((state) => ({
+      reservations: state.reservations.map((r) =>
+        r.id === reservationId ? { ...r, settled: !r.settled } : r
+      ),
     }));
   },
   getPendingAdvisorReservations: (advisorId) => {

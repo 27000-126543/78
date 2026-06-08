@@ -34,7 +34,7 @@ const navItems: NavItem[] = [
     icon: FlaskConical,
     label: "实验室预约",
     path: "/labs",
-    roles: ["student", "advisor", "labAdmin", "dean"],
+    roles: ["student", "advisor", "labAdmin", "safetyOfficer", "dean"],
   },
   {
     icon: Cpu,

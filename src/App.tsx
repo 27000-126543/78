@@ -60,7 +60,7 @@ export default function App() {
           <Route
             path="/labs"
             element={
-              <ProtectedRoute allowedRoles={["student", "advisor", "labAdmin", "dean"]}>
+              <ProtectedRoute allowedRoles={["student", "advisor", "labAdmin", "safetyOfficer", "dean"]}>
                 <Labs />
               </ProtectedRoute>
             }

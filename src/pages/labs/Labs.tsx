@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -13,6 +13,9 @@ import {
   Ban,
   ThumbsUp,
   ThumbsDown,
+  Download,
+  RefreshCw,
+  FileText,
 } from "lucide-react";
 import Header from "../../components/layout/Header";
 import { useLabStore } from "../../store/useLabStore";
@@ -26,6 +29,7 @@ import {
   formatDateTime,
   formatMoney,
   formatDate,
+  downloadReport,
 } from "../../utils/helpers";
 
 const labTypes: { value: LabType | "all"; label: string; color: string }[] = [
@@ -52,7 +56,7 @@ function getNext7Days(): { date: Date; dateStr: string; label: string }[] {
 
 export default function Labs() {
   const navigate = useNavigate();
-  const { currentUser } = useAuthStore();
+  const { currentUser, grantCleanRoomCert } = useAuthStore();
   const {
     labs,
     selectedType,
@@ -70,9 +74,12 @@ export default function Labs() {
     checkConflict,
     getOccupiedSlots,
     reservations,
+    rescheduleReservation,
+    getBillingReservations,
+    toggleReservationSettled,
   } = useLabStore();
   const [search, setSearch] = useState("");
-  const [tab, setTab] = useState<"browse" | "my" | "approval" | "training" | "processed">("browse");
+  const [tab, setTab] = useState<"browse" | "my" | "approval" | "training" | "processed" | "billing">("browse");
   const [showModal, setShowModal] = useState(false);
   const [selectedLab, setSelectedLab] = useState<string | null>(null);
   const [startTime, setStartTime] = useState("");
@@ -89,11 +96,108 @@ export default function Labs() {
   const [rejectReservationId, setRejectReservationId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [toast, setToast] = useState<string | null>(null);
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelReservationId, setCancelReservationId] = useState<string | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
+  const [showRescheduleModal, setShowRescheduleModal] = useState(false);
+  const [rescheduleReservationId, setRescheduleReservationId] = useState<string | null>(null);
+  const [rescheduleStartTime, setRescheduleStartTime] = useState("");
+  const [rescheduleEndTime, setRescheduleEndTime] = useState("");
+  const [rescheduleConflictError, setRescheduleConflictError] = useState<string | null>(null);
+  const [billingFilterLabId, setBillingFilterLabId] = useState<string>("");
+  const [billingFilterUserId, setBillingFilterUserId] = useState<string>("");
+  const [billingFilterDateFrom, setBillingFilterDateFrom] = useState<string>("");
+  const [billingFilterDateTo, setBillingFilterDateTo] = useState<string>("");
 
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 2000);
   };
+
+  const handleCancelConfirm = () => {
+    if (!cancelReservationId || !currentUser) return;
+    cancelReservation(cancelReservationId, currentUser.id, cancelReason.trim() || undefined);
+    setShowCancelModal(false);
+    setCancelReservationId(null);
+    setCancelReason("");
+    showToast("预约已取消");
+  };
+
+  const handleRescheduleSubmit = () => {
+    if (!rescheduleReservationId || !rescheduleStartTime || !rescheduleEndTime) return;
+    const start = new Date(rescheduleStartTime);
+    const end = new Date(rescheduleEndTime);
+    if (end <= start) {
+      setRescheduleConflictError("结束时间必须晚于开始时间");
+      return;
+    }
+    const result = rescheduleReservation(
+      rescheduleReservationId,
+      start.toISOString(),
+      end.toISOString()
+    );
+    if (!result.success) {
+      setRescheduleConflictError(result.error || "改期失败");
+      return;
+    }
+    setShowRescheduleModal(false);
+    setRescheduleReservationId(null);
+    setRescheduleStartTime("");
+    setRescheduleEndTime("");
+    setRescheduleConflictError(null);
+    showToast("改期成功，已重新计算费用");
+  };
+
+  const handleExportCsv = () => {
+    const data = billingReservations;
+    if (data.length === 0) {
+      showToast("没有可导出的数据");
+      return;
+    }
+    const headers = ["实验室", "学生", "开始时间", "结束时间", "单价(元)", "时长(小时)", "应收金额(元)", "状态", "是否已结算", "取消原因"];
+    const rows = data.map((r) => [
+      r.lab?.name || "",
+      r.user?.name || "",
+      formatDateTime(r.startTime),
+      formatDateTime(r.endTime),
+      r.lab?.hourlyRate?.toFixed(2) || "0",
+      ((new Date(r.endTime).getTime() - new Date(r.startTime).getTime()) / 3600000).toFixed(1),
+      r.totalCost?.toFixed(2) || "0",
+      r.status === "confirmed" ? "已确认" : r.status === "completed" ? "已完成" : "已作废",
+      r.settled ? "已结算" : "未结算",
+      r.cancelledReason || "",
+    ]);
+    const csv = [headers, ...rows].map((row) => row.map((cell) => `"${cell}"`).join(",")).join("\n");
+    const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `账单_${formatDate(new Date().toISOString())}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const billingReservations = useMemo(() => {
+    return getBillingReservations({
+      labId: billingFilterLabId || undefined,
+      userId: billingFilterUserId || undefined,
+      dateFrom: billingFilterDateFrom || undefined,
+      dateTo: billingFilterDateTo || undefined,
+    });
+  }, [billingFilterLabId, billingFilterUserId, billingFilterDateFrom, billingFilterDateTo, getBillingReservations]);
+
+  const billingTotal = useMemo(() => {
+    return billingReservations.reduce((sum, r) => sum + (r.totalCost || 0), 0);
+  }, [billingReservations]);
+
+  const studentUsers = useMemo(() => {
+    return mockUsers.filter((u) => u.role === "student");
+  }, []);
+
+  const rescheduleReservationInfo = useMemo(() => {
+    if (!rescheduleReservationId) return null;
+    return reservations.find((r) => r.id === rescheduleReservationId) || null;
+  }, [rescheduleReservationId, reservations]);
 
   const displayLabs = tab === "browse"
     ? labs
@@ -146,7 +250,8 @@ export default function Labs() {
         purpose: purpose || "科研实验",
       },
       lab.type,
-      currentUser.cleanRoomCertified ?? false
+      currentUser.cleanRoomCertified ?? false,
+      currentUser.cleanRoomCertExpiry
     );
     if (result.success && result.reservation && result.reservation.qrCode) {
       setLastReservation({
@@ -263,8 +368,8 @@ export default function Labs() {
                         {approver?.name} 于 {r.rejectedAt ? formatDateTime(r.rejectedAt) : ""} 驳回{r.rejectReason ? `，原因：${r.rejectReason}` : ""}
                       </span>
                     )}
-                    {r.status === "pending_training" && !currentUser?.cleanRoomCertified && (
-                      <span className="text-xs text-amber-400">请先完成洁净室培训</span>
+                    {r.status === "pending_training" && lab?.type === "clean" && (
+                      <span className="text-xs text-amber-400">洁净室资格已过期或未获取，等待管理员培训确认</span>
                     )}
                   </div>
                 </td>
@@ -310,6 +415,7 @@ export default function Labs() {
                         onClick={() => {
                           if (!currentUser) return;
                           confirmTrainingPassed(r.id, currentUser.id);
+                          grantCleanRoomCert(r.userId, currentUser.id, 365);
                           showToast("培训通过");
                         }}
                         className="tag bg-success-500/20 text-success-400 cursor-pointer hover:bg-success-500/30"
@@ -338,6 +444,7 @@ export default function Labs() {
                         onClick={() => {
                           if (!currentUser) return;
                           confirmTrainingPassed(r.id, currentUser.id);
+                          grantCleanRoomCert(r.userId, currentUser.id, 365);
                           showToast("已确认预约");
                         }}
                         className="tag bg-success-500/20 text-success-400 cursor-pointer hover:bg-success-500/30"
@@ -345,9 +452,27 @@ export default function Labs() {
                         <CheckCircle className="w-3 h-3" /> 确认预约
                       </button>
                     )}
+                    {!showApprovalActions && !isTrainingList && !isProcessedList && r.status === "confirmed" && currentUser?.role === "student" && (
+                      <button
+                        onClick={() => {
+                          setRescheduleReservationId(r.id);
+                          setRescheduleStartTime("");
+                          setRescheduleEndTime("");
+                          setRescheduleConflictError(null);
+                          setShowRescheduleModal(true);
+                        }}
+                        className="tag bg-primary-500/20 text-primary-400 cursor-pointer hover:bg-primary-500/30"
+                      >
+                        <RefreshCw className="w-3 h-3" /> 申请改期
+                      </button>
+                    )}
                     {!showApprovalActions && !isTrainingList && !isProcessedList && (r.status === "confirmed" || r.status === "pending" || r.status === "pending_advisor" || r.status === "pending_training") && (
                       <button
-                        onClick={() => cancelReservation(r.id)}
+                        onClick={() => {
+                          setCancelReservationId(r.id);
+                          setCancelReason("");
+                          setShowCancelModal(true);
+                        }}
                         className="tag bg-danger-500/20 text-danger-400 cursor-pointer hover:bg-danger-500/30"
                       >
                         <Ban className="w-3 h-3" /> 取消
@@ -434,6 +559,19 @@ export default function Labs() {
               )}
             >
               已处理记录 ({processedReservations.length})
+            </button>
+          )}
+          {currentUser && (currentUser.role === "advisor" || currentUser.role === "labAdmin" || currentUser.role === "dean") && (
+            <button
+              onClick={() => setTab("billing")}
+              className={cn(
+                "px-5 py-2 rounded-xl text-sm font-medium transition-all",
+                tab === "billing"
+                  ? "bg-primary-500 text-white shadow-lg shadow-primary-500/25"
+                  : "bg-white/5 text-white/60 hover:bg-white/10"
+              )}
+            >
+              <FileText className="w-3.5 h-3.5 inline mr-1.5" /> 账单中心
             </button>
           )}
         </div>
@@ -584,6 +722,138 @@ export default function Labs() {
           renderReservationTable(pendingTrainingReservations, false, true)
         ) : tab === "processed" ? (
           renderReservationTable(processedReservations, false, false, true)
+        ) : tab === "billing" ? (
+          <div className="space-y-4">
+            <div className="glass-card p-4">
+              <div className="flex flex-wrap items-end gap-4">
+                <div>
+                  <label className="label-text">实验室</label>
+                  <select
+                    value={billingFilterLabId}
+                    onChange={(e) => setBillingFilterLabId(e.target.value)}
+                    className="input-field"
+                  >
+                    <option value="">全部实验室</option>
+                    {labs.map((l) => (
+                      <option key={l.id} value={l.id}>{l.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="label-text">学生</label>
+                  <select
+                    value={billingFilterUserId}
+                    onChange={(e) => setBillingFilterUserId(e.target.value)}
+                    className="input-field"
+                  >
+                    <option value="">全部学生</option>
+                    {studentUsers.map((u) => (
+                      <option key={u.id} value={u.id}>{u.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="label-text">开始日期</label>
+                  <input
+                    type="date"
+                    value={billingFilterDateFrom}
+                    onChange={(e) => setBillingFilterDateFrom(e.target.value)}
+                    className="input-field"
+                  />
+                </div>
+                <div>
+                  <label className="label-text">结束日期</label>
+                  <input
+                    type="date"
+                    value={billingFilterDateTo}
+                    onChange={(e) => setBillingFilterDateTo(e.target.value)}
+                    className="input-field"
+                  />
+                </div>
+                <div className="flex-1" />
+                <button
+                  onClick={handleExportCsv}
+                  className="btn-primary"
+                >
+                  <Download className="w-4 h-4 mr-2" /> 导出账单 CSV
+                </button>
+              </div>
+            </div>
+            <div className="glass-card">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>实验室</th>
+                    <th>学生</th>
+                    <th>时段</th>
+                    <th>单价</th>
+                    <th>时长(小时)</th>
+                    <th>应收金额</th>
+                    <th>状态</th>
+                    <th>是否已结算</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {billingReservations.map((r) => {
+                    const hours = (new Date(r.endTime).getTime() - new Date(r.startTime).getTime()) / 3600000;
+                    return (
+                      <tr key={r.id}>
+                        <td className="font-medium text-white">{r.lab?.name}</td>
+                        <td className="text-white/80">{r.user?.name}</td>
+                        <td className="text-white/70">
+                          {formatDateTime(r.startTime)}
+                          <br />
+                          <span className="text-xs text-white/40">至 {formatDateTime(r.endTime)}</span>
+                        </td>
+                        <td className="text-white/70">{formatMoney(r.lab?.hourlyRate || 0)}</td>
+                        <td className="text-white/70">{hours.toFixed(1)}</td>
+                        <td className={cn("font-display font-semibold", r.status === "cancelled" ? "text-white/40 line-through" : "text-primary-400")}>
+                          {formatMoney(r.totalCost || 0)}
+                        </td>
+                        <td>
+                          <span className={cn("tag",
+                            r.status === "confirmed" ? "bg-success-500/20 text-success-400" :
+                            r.status === "completed" ? "bg-primary-500/20 text-primary-400" :
+                            "bg-white/10 text-white/40"
+                          )}>
+                            {r.status === "confirmed" ? "已确认" : r.status === "completed" ? "已完成" : "已作废"}
+                          </span>
+                          {r.status === "cancelled" && r.cancelledReason && (
+                            <div className="text-xs text-white/40 mt-1">原因：{r.cancelledReason}</div>
+                          )}
+                        </td>
+                        <td>
+                          <span className={cn("tag", r.settled ? "bg-emerald-500/20 text-emerald-400" : "bg-warning-500/20 text-warning-400")}>
+                            {r.settled ? "已结算" : "未结算"}
+                          </span>
+                        </td>
+                        <td>
+                          <button
+                            onClick={() => toggleReservationSettled(r.id)}
+                            className="tag bg-white/10 text-white/60 cursor-pointer hover:bg-white/20"
+                          >
+                            切换结算
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {billingReservations.length === 0 && (
+                    <tr>
+                      <td colSpan={9} className="text-center py-12 text-white/40">
+                        暂无账单记录
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <div className="glass-card p-4 flex items-center justify-between">
+              <span className="text-white/60">合计应收金额：</span>
+              <span className="font-display text-2xl font-bold text-primary-400">{formatMoney(billingTotal)}</span>
+            </div>
+          </div>
         ) : (
           renderReservationTable(myReservations)
         )}
@@ -793,6 +1063,159 @@ export default function Labs() {
                 className="btn-primary bg-danger-500 hover:bg-danger-600"
               >
                 确认驳回
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showCancelModal && (
+        <div className="modal-backdrop" onClick={() => { setShowCancelModal(false); setCancelReservationId(null); setCancelReason(""); }}>
+          <div className="modal-content p-6 max-w-md" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between mb-6">
+              <div>
+                <h3 className="text-xl font-bold text-white">取消预约</h3>
+                <p className="text-white/50 text-sm mt-1">请填写取消原因</p>
+              </div>
+              <button onClick={() => { setShowCancelModal(false); setCancelReservationId(null); setCancelReason(""); }} className="text-white/50 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="mb-6">
+              <label className="label-text">取消原因</label>
+              <textarea
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                rows={4}
+                placeholder="请输入取消原因（可选）..."
+                className="input-field resize-none"
+              />
+            </div>
+            <div className="flex gap-3 justify-end">
+              <button onClick={() => { setShowCancelModal(false); setCancelReservationId(null); setCancelReason(""); }} className="btn-secondary">
+                返回
+              </button>
+              <button
+                onClick={handleCancelConfirm}
+                className="btn-primary bg-danger-500 hover:bg-danger-600"
+              >
+                确认取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showRescheduleModal && rescheduleReservationInfo && (
+        <div className="modal-backdrop" onClick={() => { setShowRescheduleModal(false); setRescheduleReservationId(null); setRescheduleConflictError(null); }}>
+          <div className="modal-content p-6 max-w-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between mb-6">
+              <div>
+                <h3 className="text-xl font-bold text-white">申请改期</h3>
+                <p className="text-white/50 text-sm mt-1">
+                  {labs.find((l) => l.id === rescheduleReservationInfo.labId)?.name}
+                </p>
+              </div>
+              <button onClick={() => { setShowRescheduleModal(false); setRescheduleReservationId(null); setRescheduleConflictError(null); }} className="text-white/50 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {rescheduleConflictError && (
+              <div className="mb-4 p-3 rounded-lg bg-danger-500/20 border border-danger-500/30 text-danger-400 text-sm">
+                {rescheduleConflictError}
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-4 mb-4">
+              <div>
+                <label className="label-text">新开始时间</label>
+                <div className="relative">
+                  <Calendar className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/40" />
+                  <input
+                    type="datetime-local"
+                    value={rescheduleStartTime}
+                    onChange={(e) => { setRescheduleStartTime(e.target.value); setRescheduleConflictError(null); }}
+                    className="input-field pl-10"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="label-text">新结束时间</label>
+                <div className="relative">
+                  <Clock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/40" />
+                  <input
+                    type="datetime-local"
+                    value={rescheduleEndTime}
+                    onChange={(e) => { setRescheduleEndTime(e.target.value); setRescheduleConflictError(null); }}
+                    className="input-field pl-10"
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="mb-6">
+              <label className="label-text mb-2 block">未来7天时段占用（08:00-22:00）</label>
+              <div className="glass-card p-3 overflow-x-auto">
+                <div className="flex gap-2 min-w-max">
+                  {weekDays.map(({ dateStr, label }) => {
+                    const occupied = getOccupiedSlots(rescheduleReservationInfo.labId, dateStr);
+                    return (
+                      <div key={dateStr} className="flex flex-col items-center gap-1" style={{ minWidth: 110 }}>
+                        <span className="text-xs text-white/60 font-medium">{label}</span>
+                        <div className="flex gap-0.5">
+                          {Array.from({ length: 14 }, (_, i) => i + 8).map((hour) => (
+                            <div
+                              key={hour}
+                              className={cn(
+                                "w-1.5 h-6 rounded-sm",
+                                occupied.includes(hour) ? "bg-danger-500" : "bg-white/10"
+                              )}
+                              title={`${hour}:00 - ${hour + 1}:00 ${occupied.includes(hour) ? "已占用" : "空闲"}`}
+                            />
+                          ))}
+                        </div>
+                        <div className="flex gap-0.5 text-[9px] text-white/30 w-full justify-between px-0.5">
+                          <span>08</span>
+                          <span>15</span>
+                          <span>22</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-4 mt-3 text-xs text-white/50">
+                  <div className="flex items-center gap-1.5">
+                    <div className="w-3 h-3 rounded-sm bg-white/10" />
+                    <span>空闲</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <div className="w-3 h-3 rounded-sm bg-danger-500" />
+                    <span>已占用</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            {rescheduleStartTime && rescheduleEndTime && new Date(rescheduleEndTime) > new Date(rescheduleStartTime) && (
+              <div className="glass-card p-4 mb-6">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-white/60">预估费用（重新计算）</span>
+                  <span className="font-display text-xl font-bold text-primary-400">
+                    {formatMoney(
+                      Math.max(0, (new Date(rescheduleEndTime).getTime() - new Date(rescheduleStartTime).getTime()) / 3600000) *
+                      (labs.find((l) => l.id === rescheduleReservationInfo.labId)?.hourlyRate || 0)
+                    )}
+                  </span>
+                </div>
+              </div>
+            )}
+            <div className="flex gap-3 justify-end">
+              <button onClick={() => { setShowRescheduleModal(false); setRescheduleReservationId(null); setRescheduleConflictError(null); }} className="btn-secondary">
+                取消
+              </button>
+              <button
+                onClick={handleRescheduleSubmit}
+                disabled={!rescheduleStartTime || !rescheduleEndTime || new Date(rescheduleEndTime) <= new Date(rescheduleStartTime)}
+                className="btn-primary"
+              >
+                确认改期
               </button>
             </div>
           </div>

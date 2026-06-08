@@ -9,7 +9,7 @@ interface AuthState {
   logout: () => void;
   hasPermission: (allowedRoles: UserRole[]) => boolean;
   updateUserRole: (userId: string, role: UserRole) => void;
-  toggleCleanRoomCert: (userId: string) => void;
+  grantCleanRoomCert: (userId: string, approverId: string, validityDays?: number) => void;
 }
 
 const STORAGE_KEY = "lab_auth_user";
@@ -53,18 +53,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       ),
     }));
   },
-  toggleCleanRoomCert: (userId) => {
+  grantCleanRoomCert: (userId, approverId, validityDays = 365) => {
+    const expiry = new Date();
+    expiry.setDate(expiry.getDate() + validityDays);
+    const expiryStr = expiry.toISOString();
     set((state) => {
       const updatedUsers = state.users.map((u) =>
         u.id === userId
-          ? { ...u, cleanRoomCertified: !u.cleanRoomCertified }
+          ? { ...u, cleanRoomCertified: true, cleanRoomCertExpiry: expiryStr }
           : u
       );
       const updatedCurrentUser =
         state.currentUser?.id === userId
           ? {
               ...state.currentUser,
-              cleanRoomCertified: !state.currentUser.cleanRoomCertified,
+              cleanRoomCertified: true,
+              cleanRoomCertExpiry: expiryStr,
             }
           : state.currentUser;
       if (updatedCurrentUser) {
